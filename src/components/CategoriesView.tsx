@@ -59,6 +59,7 @@ export function CategoriesView({
   const [color, setColor] = useState('#9E1B24');
   const [error, setError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
+  const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
 
   function startCreate() {
     setEditingId(null);
@@ -227,35 +228,60 @@ export function CategoriesView({
                     </div>
                   </div>
 
-                  <div className="flex items-center gap-2 shrink-0">
-                    <button
-                      type="button"
-                      onClick={() => onFilterByCategory(cat.id)}
-                      aria-label={`Ver tareas de ${cat.name}`}
-                      className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-mono border border-[#6E5321] bg-[#141A28] hover:bg-[#1E263B] text-[#EDE3CE] cursor-pointer whitespace-nowrap"
-                    >
-                      Ver tareas
-                      <ArrowRight className="w-3.5 h-3.5" />
-                    </button>
+                  <div className="flex flex-wrap items-center gap-2 shrink-0">
+                    {confirmDeleteId === cat.id ? (
+                      <div className="flex items-center gap-2 px-2.5 py-1.5 border border-[#9E1B24] bg-[#280D13]">
+                        <span className="text-xs font-mono text-[#F8C6CB]">¿Eliminar?</span>
+                        <button
+                          type="button"
+                          onClick={() => setConfirmDeleteId(null)}
+                          className="px-2.5 py-1 text-xs font-mono border border-[#6E5321] bg-[#141A28] text-[#EDE3CE] cursor-pointer"
+                        >
+                          Cancelar
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setConfirmDeleteId(null);
+                            void onDeleteCategory(cat);
+                          }}
+                          className="px-2.5 py-1 text-xs font-mono font-bold border border-[#C82333] bg-[#9E1B24] hover:bg-[#B81D29] text-[#F7EFE0] cursor-pointer"
+                        >
+                          Confirmar
+                        </button>
+                      </div>
+                    ) : (
+                      <>
+                        <button
+                          type="button"
+                          onClick={() => onFilterByCategory(cat.id)}
+                          aria-label={`Ver tareas de ${cat.name}`}
+                          className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-mono border border-[#6E5321] bg-[#141A28] hover:bg-[#1E263B] text-[#EDE3CE] cursor-pointer whitespace-nowrap"
+                        >
+                          Ver tareas
+                          <ArrowRight className="w-3.5 h-3.5" />
+                        </button>
 
-                    <button
-                      type="button"
-                      onClick={() => startEdit(cat)}
-                      aria-label={`Editar categoría ${cat.name}`}
-                      className="p-2 border border-[#6E5321]/70 bg-[#121723] hover:bg-[#1D2538] text-[#E6C67A] cursor-pointer"
-                    >
-                      <Edit3 className="w-3.5 h-3.5" />
-                    </button>
+                        <button
+                          type="button"
+                          onClick={() => startEdit(cat)}
+                          aria-label={`Editar categoría ${cat.name}`}
+                          className="p-2.5 border border-[#6E5321]/70 bg-[#121723] hover:bg-[#1D2538] text-[#E6C67A] cursor-pointer"
+                        >
+                          <Edit3 className="w-4 h-4" />
+                        </button>
 
-                    <button
-                      type="button"
-                      onClick={() => onDeleteCategory(cat)}
-                      disabled={categories.length <= 1}
-                      aria-label={`Eliminar categoría ${cat.name}`}
-                      className="p-2 border border-[#7D141D]/80 bg-[#1E1015] hover:bg-[#3A141D] text-[#F4B6BC] disabled:opacity-40 cursor-pointer"
-                    >
-                      <Trash2 className="w-3.5 h-3.5" />
-                    </button>
+                        <button
+                          type="button"
+                          onClick={() => setConfirmDeleteId(cat.id)}
+                          disabled={categories.length <= 1}
+                          aria-label={`Eliminar categoría ${cat.name}`}
+                          className="p-2.5 border border-[#7D141D]/80 bg-[#1E1015] hover:bg-[#3A141D] text-[#F4B6BC] disabled:opacity-40 cursor-pointer"
+                        >
+                          <Trash2 className="w-4 h-4" />
+                        </button>
+                      </>
+                    )}
                   </div>
                 </article>
               );

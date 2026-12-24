@@ -114,6 +114,7 @@ export function TaskModal({
 
   const [images, setImages] = useState<TaskImage[]>([]);
   const [imageUrlInput, setImageUrlInput] = useState('');
+  const [failedImageIds, setFailedImageIds] = useState<Set<string>>(new Set());
   const [uploadingImage, setUploadingImage] = useState(false);
 
   const [error, setError] = useState<string | null>(null);
@@ -153,6 +154,7 @@ export function TaskModal({
     setLinkTitleInput('');
     setLinkUrlInput('');
     setImageUrlInput('');
+    setFailedImageIds(new Set());
     setError(null);
   }, [isOpen, editingTask, categories, defaultCategoryId, initialDateKey]);
 
@@ -281,6 +283,28 @@ export function TaskModal({
       }
     }
 
+    // Auto-include a pending typed image URL if the user pasted one without clicking "+ URL"
+    let finalImages = images;
+    if (imageUrlInput.trim()) {
+      if (finalImages.length >= BLUEPRINT_LIMITS.MAX_IMAGES) {
+        setError(`Puedes adjuntar un máximo de ${BLUEPRINT_LIMITS.MAX_IMAGES} imágenes por tarea.`);
+        return;
+      }
+      const normalizedImageUrl = normalizeHttpUrl(imageUrlInput);
+      if (!isSafeImageSource(normalizedImageUrl)) {
+        setError('Ingresa una URL de imagen válida que comience con https:// o http://.');
+        return;
+      }
+      finalImages = [
+        ...finalImages,
+        {
+          id: generateSafeId('img'),
+          name: `Imagen ${finalImages.length + 1}`,
+          url: normalizedImageUrl,
+        },
+      ];
+    }
+
     const dueAtIso = dueLocal ? new Date(dueLocal).toISOString() : '';
     const validationError = validateTaskInput({
       title,
@@ -305,7 +329,7 @@ export function TaskModal({
         dueAt: dueAtIso,
         reminderEnabled: Boolean(dueAtIso) ? reminderEnabled : false,
         links: finalLinks,
-        images,
+        images: finalImages,
       });
       onClose();
     } catch (err) {
@@ -339,7 +363,7 @@ export function TaskModal({
             type="button"
             onClick={onClose}
             aria-label="Cerrar formulario de tarea"
-            className="p-1.5 text-[#A99F8C] hover:text-[#F2E6CE] cursor-pointer focus-visible:outline-2 focus-visible:outline-[#E6C67A]"
+            className="p-2.5 text-[#A99F8C] hover:text-[#F2E6CE] cursor-pointer focus-visible:outline-2 focus-visible:outline-[#E6C67A]"
           >
             <X className="w-5 h-5" />
           </button>
@@ -571,27 +595,42 @@ export function TaskModal({
 
             {images.length > 0 && (
               <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5 pt-1">
-                {images.map((img) => (
-                  <div
-                    key={img.id}
-                    className="relative group border border-[#7A5932] bg-[#141925] overflow-hidden"
-                  >
-                    <img
-                      src={img.url}
-                      alt={img.name}
-                      referrerPolicy="no-referrer"
-                      className="w-full h-20 object-cover"
-                    />
-                    <button
-                      type="button"
-                      onClick={() => handleRemoveImage(img.id)}
-                      aria-label={`Quitar imagen ${img.name}`}
-                      className="absolute top-1 right-1 p-1 bg-[#7D141D] text-[#F7EFE0] cursor-pointer"
+                {images.map((img) => {
+                  const hasFailed = failedImageIds.has(img.id);
+                  return (
+                    <div
+                      key={img.id}
+                      className="relative group border border-[#7A5932] bg-[#141925] overflow-hidden"
                     >
-                      <X className="w-3 h-3" />
-                    </button>
-                  </div>
-                ))}
+                      {hasFailed ? (
+                        <div className="w-full h-20 flex flex-col items-center justify-center gap-1 px-2 text-center bg-[#101521] text-[#A99F8C]">
+                          <ImageIcon className="w-4 h-4 text-[#C8A253]" />
+                          <span className="text-[10px] font-mono leading-tight">
+                            No disponible
+                          </span>
+                        </div>
+                      ) : (
+                        <img
+                          src={img.url}
+                          alt={img.name}
+                          referrerPolicy="no-referrer"
+                          onError={() =>
+                            setFailedImageIds((prev) => new Set(prev).add(img.id))
+                          }
+                          className="w-full h-20 object-cover"
+                        />
+                      )}
+                      <button
+                        type="button"
+                        onClick={() => handleRemoveImage(img.id)}
+                        aria-label={`Quitar imagen ${img.name}`}
+                        className="absolute top-1 right-1 p-1.5 bg-[#7D141D] text-[#F7EFE0] cursor-pointer"
+                      >
+                        <X className="w-3.5 h-3.5" />
+                      </button>
+                    </div>
+                  );
+                })}
               </div>
             )}
           </div>

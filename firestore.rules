@@ -36,36 +36,52 @@ service cloud.firestore {
       return exists(/databases/$(database)/documents/users/$(userId));
     }
 
-    // Pillar 5: Total Array Guarding helpers for Task links & images
+    // Pillar 5: Total Array Guarding helpers for Task links & images (validates EVERY element)
+    function isValidLinkItem(item) {
+      return item is map
+        && item.keys().hasAll(['id', 'title', 'url'])
+        && item.keys().hasOnly(['id', 'title', 'url'])
+        && item.id is string && item.id.size() >= 1 && item.id.size() <= 64
+        && item.title is string && item.title.size() <= 80
+        && item.url is string && item.url.size() >= 8 && item.url.size() <= 500
+        && item.url.matches('^https?://.*');
+    }
+
     function isValidLinksList(links) {
       return links is list
         && links.size() <= 10
+        && (links.size() <= 0 || isValidLinkItem(links[0]))
+        && (links.size() <= 1 || isValidLinkItem(links[1]))
+        && (links.size() <= 2 || isValidLinkItem(links[2]))
+        && (links.size() <= 3 || isValidLinkItem(links[3]))
+        && (links.size() <= 4 || isValidLinkItem(links[4]))
+        && (links.size() <= 5 || isValidLinkItem(links[5]))
+        && (links.size() <= 6 || isValidLinkItem(links[6]))
+        && (links.size() <= 7 || isValidLinkItem(links[7]))
+        && (links.size() <= 8 || isValidLinkItem(links[8]))
+        && (links.size() <= 9 || isValidLinkItem(links[9]));
+    }
+
+    function isValidImageItem(item) {
+      return item is map
+        && item.keys().hasAll(['id', 'name', 'url'])
+        && item.keys().hasOnly(['id', 'name', 'url'])
+        && item.id is string && item.id.size() >= 1 && item.id.size() <= 64
+        && item.name is string && item.name.size() <= 80
+        && item.url is string && item.url.size() >= 8 && item.url.size() <= 90000
         && (
-          links.size() == 0
-          || (
-            links[0] is map
-            && links[0].keys().hasOnly(['id', 'title', 'url'])
-            && links[0].id is string && links[0].id.size() <= 64
-            && links[0].title is string && links[0].title.size() <= 80
-            && links[0].url is string && links[0].url.size() <= 500
-            && links[0].url.matches('^https?://.*')
-          )
+          item.url.matches('^https?://.*')
+          || item.url.matches('^data:image/(jpeg|jpg|png|webp|gif);base64,[A-Za-z0-9+/=]+$')
         );
     }
 
     function isValidImagesList(images) {
       return images is list
         && images.size() <= 4
-        && (
-          images.size() == 0
-          || (
-            images[0] is map
-            && images[0].keys().hasOnly(['id', 'name', 'url'])
-            && images[0].id is string && images[0].id.size() <= 64
-            && images[0].name is string && images[0].name.size() <= 80
-            && images[0].url is string && images[0].url.size() <= 90000
-          )
-        );
+        && (images.size() <= 0 || isValidImageItem(images[0]))
+        && (images.size() <= 1 || isValidImageItem(images[1]))
+        && (images.size() <= 2 || isValidImageItem(images[2]))
+        && (images.size() <= 3 || isValidImageItem(images[3]));
     }
 
     // Validation Blueprint: UserProfile
@@ -87,7 +103,7 @@ service cloud.firestore {
         && data.telegramChatId.size() <= 32
         && data.telegramChatId.matches('^(-?[0-9]{5,20})?$')
         && data.reminderMinutesBefore is number
-        && data.reminderMinutesBefore >= 5
+        && data.reminderMinutesBefore >= 0
         && data.reminderMinutesBefore <= 10080
         && data.autoNotifyEnabled is bool
         && data.createdAt is timestamp
@@ -284,10 +300,13 @@ service cloud.firestore {
           && incoming().createdAt == existing().createdAt
           && incoming().updatedAt == request.time
           && (
-            // Action: Edit task details including links & images
-            incoming().diff(existing()).affectedKeys().hasOnly([
-              'title', 'notes', 'categoryId', 'priority', 'dueAt', 'reminderEnabled', 'xpReward', 'links', 'images', 'updatedAt'
-            ])
+            // Action: Edit task details including links, images, and resetting notification flag when rescheduled
+            (
+              (incoming().notified == existing().notified || incoming().notified == false)
+              && incoming().diff(existing()).affectedKeys().hasOnly([
+                'title', 'notes', 'categoryId', 'priority', 'dueAt', 'reminderEnabled', 'notified', 'xpReward', 'links', 'images', 'updatedAt'
+              ])
+            )
             ||
             // Action: Toggle completion status
             incoming().diff(existing()).affectedKeys().hasOnly([

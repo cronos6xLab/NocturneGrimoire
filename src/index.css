@@ -49,17 +49,29 @@
     text-wrap: balance;
   }
 
-  /* Prevent iOS Safari auto-zoom when focusing text boxes, selects, or date inputs */
   input,
   textarea,
-  select {
-    font-size: 16px !important;
-    touch-action: manipulation;
-  }
-
+  select,
   button,
   a {
     touch-action: manipulation;
+  }
+
+  /* Prevent iOS Safari auto-zoom on mobile/touch & WebKit touch devices without oversizing desktop selects */
+  @media (max-width: 1024px), (pointer: coarse) {
+    input,
+    textarea,
+    select {
+      font-size: 16px !important;
+    }
+  }
+
+  @supports (-webkit-touch-callout: none) {
+    input,
+    textarea,
+    select {
+      font-size: 16px !important;
+    }
   }
 }
 

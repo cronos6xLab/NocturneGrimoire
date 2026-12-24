@@ -113,7 +113,7 @@ export function CastleMinimapPanel({
         </div>
 
         {/* Legend (clean unboxed text with subtle swatches) */}
-        <div className="mt-2.5 flex flex-wrap items-center justify-between gap-2 text-[11px] font-mono text-[#A99F8C] px-1">
+        <div className="mt-3 flex flex-wrap items-center justify-between gap-2 text-[11px] font-mono text-[#A99F8C] px-1">
           <span className="inline-flex items-center gap-1.5">
             <span className="inline-block w-2.5 h-2.5 bg-[#8A235C] border border-[#D5DDF0]" />
             Activa
@@ -126,28 +126,6 @@ export function CastleMinimapPanel({
             <span className="inline-block w-2.5 h-2.5 bg-[#B81D29] border border-[#FF7682]" />
             Vencida
           </span>
-        </div>
-      </div>
-
-      {/* Bottom Order of Ecclesia speckled stats readout */}
-      <div className="px-4 py-3 grid grid-cols-2 gap-x-4 gap-y-1.5 font-mono tabular-nums text-xs bg-[#141925]/95">
-        <div className="flex items-center justify-between text-[#A99F8C]">
-          <span>PENDIENTES</span>
-          <span className="text-[#EDE3CE] font-semibold">{stats.pendingCount}</span>
-        </div>
-        <div className="flex items-center justify-between text-[#A99F8C]">
-          <span>COMPLETADAS</span>
-          <span className="text-[#7CC8FF] font-semibold">{stats.completedCount}</span>
-        </div>
-        <div className="flex items-center justify-between text-[#A99F8C]">
-          <span>VENCIDAS</span>
-          <span className={stats.overdueCount > 0 ? 'text-[#F05A66] font-semibold' : 'text-[#EDE3CE]'}>
-            {stats.overdueCount}
-          </span>
-        </div>
-        <div className="flex items-center justify-between text-[#A99F8C]">
-          <span>ALAS</span>
-          <span className="text-[#E6C67A] font-semibold">{rooms.length}</span>
         </div>
       </div>
     </aside>

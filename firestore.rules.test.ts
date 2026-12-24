@@ -44,9 +44,16 @@ test('Firestore rules cover all 4 blueprint collections with Master Gate exists(
   assert.match(rules, /exists\(\/databases\/\$\(database\)\/documents\/users\/\$\(userId\)\)/);
 });
 
-test('Firestore rules guard task links and images arrays against unbounded/invalid payloads', () => {
+test('Firestore rules guard every element of task links and images arrays against unsafe payloads', () => {
   const rules = loadRulesText();
+  assert.match(rules, /function isValidLinkItem\(/);
   assert.match(rules, /function isValidLinksList\(/);
+  assert.match(rules, /function isValidImageItem\(/);
   assert.match(rules, /function isValidImagesList\(/);
+  assert.match(rules, /isValidLinkItem\(links\[9\]\)/);
+  assert.match(rules, /isValidImageItem\(images\[3\]\)/);
+  assert.match(rules, /data\.reminderMinutesBefore >= 0/);
+  assert.match(rules, /incoming\(\)\.notified == existing\(\)\.notified \|\| incoming\(\)\.notified == false/);
 });
+
 

@@ -26,13 +26,13 @@ import type {
   ActiveTab,
   TaskItem,
   TaskPriority,
+  TelegramDispatchEvent,
   TelegramServerStatus,
 } from './types/grimoire';
 import {
   buildCastleMapNodes,
   computeHudStats,
   filterAndSortTasks,
-  findDueReminderTasks,
   formatRelativeCountdown,
   formatTelegramTaskReminder,
   isTaskOverdue,
@@ -63,10 +63,61 @@ export default function App() {
   const [editingTask, setEditingTask] = useState<TaskItem | null>(null);
   const [initialDateKey, setInitialDateKey] = useState<string | null>(null);
 
+  const { markTaskNotified, recordNotificationLog, toggleTaskComplete, deleteTask } = store;
+
   const [telegramStatus, setTelegramStatus] = useState<TelegramServerStatus>(EMPTY_TELEGRAM_STATUS);
   const [sendingTelegramTaskId, setSendingTelegramTaskId] = useState<string | null>(null);
   const [bannerFeedback, setBannerFeedback] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
-  const autoDispatchInFlight = useRef<Set<string>>(new Set());
+  const reconciledDispatchesRef = useRef<Set<string>>(new Set());
+  const lastSchedulePayloadRef = useRef<string>('');
+  const tasksRef = useRef(store.tasks);
+  tasksRef.current = store.tasks;
+
+  const reconcileServerDispatches = useCallback(
+    async (dispatches?: TelegramDispatchEvent[]) => {
+      if (!dispatches || dispatches.length === 0) return;
+
+      const toAck: Array<{ taskId: string; triggerAtMs: number }> = [];
+      for (const item of dispatches) {
+        const key = `${item.taskId}:${item.sentAt}`;
+        if (reconciledDispatchesRef.current.has(key)) continue;
+        reconciledDispatchesRef.current.add(key);
+
+        try {
+          if (item.deliveryStatus === 'enviada') {
+            const matchedTask = tasksRef.current.find((t) => t.id === item.taskId);
+            if (matchedTask && !matchedTask.notified) {
+              await markTaskNotified(matchedTask);
+            }
+          }
+          await recordNotificationLog({
+            taskId: item.taskId,
+            taskTitle: item.taskTitle,
+            chatId: item.chatId || '00000',
+            deliveryStatus: item.deliveryStatus,
+            detail: item.detail,
+          });
+          toAck.push({ taskId: item.taskId, triggerAtMs: item.triggerAtMs });
+        } catch {
+          reconciledDispatchesRef.current.delete(key);
+        }
+      }
+
+      if (toAck.length > 0) {
+        fetch('/api/telegram/dispatches/ack', {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            'X-Requested-With': 'NocturneGrimoire',
+          },
+          body: JSON.stringify({ items: toAck }),
+        }).catch(() => {
+          // Ignore transient ack failures
+        });
+      }
+    },
+    [markTaskNotified, recordNotificationLog]
+  );
 
   const refreshTelegramStatus = useCallback(async () => {
     try {
@@ -74,10 +125,13 @@ export default function App() {
       if (!res.ok) return;
       const data = (await res.json()) as TelegramServerStatus;
       setTelegramStatus(data);
+      if (data.recentDispatches && data.recentDispatches.length > 0) {
+        void reconcileServerDispatches(data.recentDispatches);
+      }
     } catch {
       setTelegramStatus(EMPTY_TELEGRAM_STATUS);
     }
-  }, []);
+  }, [reconcileServerDispatches]);
 
   useEffect(() => {
     void refreshTelegramStatus();
@@ -130,7 +184,10 @@ export default function App() {
       const effectiveChatId = chatId.trim();
       const res = await fetch('/api/telegram/send', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: {
+          'Content-Type': 'application/json',
+          'X-Requested-With': 'NocturneGrimoire',
+        },
         body: JSON.stringify({
           chatId: effectiveChatId,
           text,
@@ -139,7 +196,7 @@ export default function App() {
       const data = (await res.json()) as { ok?: boolean; messageId?: number; error?: string };
       if (!res.ok || !data.ok) {
         const errMsg = data.error || 'No se pudo entregar el mensaje por Telegram.';
-        await store.recordNotificationLog({
+        await recordNotificationLog({
           taskId: meta.taskId,
           taskTitle: meta.taskTitle,
           chatId: effectiveChatId || '00000',
@@ -149,7 +206,7 @@ export default function App() {
         throw new Error(errMsg);
       }
 
-      await store.recordNotificationLog({
+      await recordNotificationLog({
         taskId: meta.taskId,
         taskTitle: meta.taskTitle,
         chatId: effectiveChatId || '00000',
@@ -157,7 +214,7 @@ export default function App() {
         detail: data.messageId ? `Entregado (ID #${data.messageId})` : 'Entregado por Telegram',
       });
     },
-    [store]
+    [recordNotificationLog]
   );
 
   const handleSendTaskTelegram = useCallback(
@@ -190,7 +247,7 @@ export default function App() {
           taskId: task.id,
           taskTitle: task.title,
         });
-        await store.markTaskNotified(task);
+        await markTaskNotified(task);
         setBannerFeedback({
           type: 'ok',
           text: `Recordatorio enviado por Telegram: "${task.title}".`,
@@ -204,10 +261,17 @@ export default function App() {
         setSendingTelegramTaskId(null);
       }
     },
-    [telegramStatus, store, categoryMap, sendTelegramText]
+    [
+      telegramStatus.configured,
+      telegramStatus.hasDefaultChatId,
+      store.profile.telegramChatId,
+      categoryMap,
+      sendTelegramText,
+      markTaskNotified,
+    ]
   );
 
-  // Sync all pending dated tasks to the server-side automatic Telegram scheduler
+  // Sync pending dated tasks to the single server-authoritative automatic Telegram scheduler
   useEffect(() => {
     if (!telegramStatus.configured || !store.profile.autoNotifyEnabled) return;
     const targetChat = store.profile.telegramChatId.trim();
@@ -221,6 +285,7 @@ export default function App() {
         const catName = categoryMap.get(t.categoryId)?.name || 'General';
         return {
           taskId: t.id,
+          taskTitle: t.title,
           chatId: targetChat,
           triggerAtMs,
           message: formatTelegramTaskReminder(t, catName),
@@ -228,14 +293,47 @@ export default function App() {
       })
       .filter((r) => Number.isFinite(r.triggerAtMs));
 
+    const payloadJson = JSON.stringify({ reminders });
+    if (lastSchedulePayloadRef.current === payloadJson) return;
+    lastSchedulePayloadRef.current = payloadJson;
+
     fetch('/api/telegram/schedule', {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ reminders }),
+      headers: {
+        'Content-Type': 'application/json',
+        'X-Requested-With': 'NocturneGrimoire',
+      },
+      body: payloadJson,
     })
-      .then(() => refreshTelegramStatus())
+      .then((res) => {
+        if (!res.ok) {
+          lastSchedulePayloadRef.current = '';
+          return null;
+        }
+        return res.json();
+      })
+      .then(
+        (
+          data: {
+            scheduledCount?: number;
+            recentDispatches?: TelegramDispatchEvent[];
+          } | null
+        ) => {
+          if (!data) return;
+          if (typeof data.scheduledCount === 'number') {
+            setTelegramStatus((prev) =>
+              prev.scheduledCount === data.scheduledCount
+                ? prev
+                : { ...prev, scheduledCount: data.scheduledCount }
+            );
+          }
+          if (data.recentDispatches && data.recentDispatches.length > 0) {
+            void reconcileServerDispatches(data.recentDispatches);
+          }
+        }
+      )
       .catch(() => {
-        // Ignore transient sync failures
+        lastSchedulePayloadRef.current = '';
       });
   }, [
     telegramStatus.configured,
@@ -245,48 +343,50 @@ export default function App() {
     store.profile.telegramChatId,
     store.profile.reminderMinutesBefore,
     categoryMap,
-    refreshTelegramStatus,
+    reconcileServerDispatches,
   ]);
 
-  // Client-side automatic reminder check (every 15s) to log and mark notified immediately
+  // Poll server dispatch state every 20s to mark server-sent reminders as notified & logged (no duplicate sends)
   useEffect(() => {
     if (!telegramStatus.configured || !store.profile.autoNotifyEnabled) return;
-    const targetChat = store.profile.telegramChatId.trim();
-    if (!targetChat && !telegramStatus.hasDefaultChatId) return;
-
-    async function checkDueReminders() {
-      const dueTasks = findDueReminderTasks(
-        store.tasks,
-        store.profile.reminderMinutesBefore
-      );
-      for (const task of dueTasks) {
-        if (autoDispatchInFlight.current.has(task.id)) continue;
-        autoDispatchInFlight.current.add(task.id);
-        try {
-          const catName = categoryMap.get(task.categoryId)?.name || 'General';
-          const msg = formatTelegramTaskReminder(task, catName);
-          await sendTelegramText(targetChat, msg, {
-            taskId: task.id,
-            taskTitle: task.title,
-          });
-          await store.markTaskNotified(task);
-          void fetch(`/api/telegram/schedule/${encodeURIComponent(task.id)}`, {
-            method: 'DELETE',
-          });
-        } catch {
-          // Recorded in notification log
-        } finally {
-          autoDispatchInFlight.current.delete(task.id);
-        }
-      }
-    }
-
-    void checkDueReminders();
     const timer = setInterval(() => {
-      void checkDueReminders();
-    }, 15_000);
+      void refreshTelegramStatus();
+    }, 20_000);
     return () => clearInterval(timer);
-  }, [telegramStatus, store, categoryMap, sendTelegramText]);
+  }, [telegramStatus.configured, store.profile.autoNotifyEnabled, refreshTelegramStatus]);
+
+  const handleToggleTaskComplete = useCallback(
+    async (task: TaskItem) => {
+      try {
+        await toggleTaskComplete(task);
+      } catch (err) {
+        setBannerFeedback({
+          type: 'err',
+          text: err instanceof Error ? err.message : 'No se pudo actualizar el estado de la tarea.',
+        });
+      }
+    },
+    [toggleTaskComplete]
+  );
+
+  const handleDeleteTask = useCallback(
+    async (task: TaskItem) => {
+      try {
+        await deleteTask(task);
+        setSelectedTaskId((curr) => (curr === task.id ? null : curr));
+        setBannerFeedback({
+          type: 'ok',
+          text: `Tarea "${task.title}" eliminada del grimorio.`,
+        });
+      } catch (err) {
+        setBannerFeedback({
+          type: 'err',
+          text: err instanceof Error ? err.message : 'No se pudo eliminar la tarea.',
+        });
+      }
+    },
+    [deleteTask]
+  );
 
   const handleSendTestMessage = useCallback(
     async (chatId: string) => {
@@ -409,10 +509,10 @@ export default function App() {
           </div>
         </div>
 
-        {/* Mobile navigation row */}
+        {/* Mobile navigation row — proportional flex spacing so all 5 labels breathe at 390px */}
         <nav
           aria-label="Navegación móvil"
-          className="md:hidden border-t border-[#6E5321]/45 px-3 py-2 flex items-center justify-between gap-1.5 overflow-x-auto bg-[#0B0E17]"
+          className="md:hidden border-t border-[#6E5321]/45 px-2.5 py-1.5 flex items-center justify-between gap-1 bg-[#0B0E17]"
         >
           {navItems.map((item) => {
             const active = activeTab === item.id;
@@ -422,7 +522,7 @@ export default function App() {
                 type="button"
                 onClick={() => setActiveTab(item.id)}
                 aria-current={active ? 'page' : undefined}
-                className={`px-2 py-1.5 font-gothic text-[11px] font-semibold tracking-wider uppercase whitespace-nowrap shrink-0 cursor-pointer ${
+                className={`px-1 py-2 text-center font-gothic text-[10px] font-semibold tracking-[0.04em] uppercase whitespace-nowrap cursor-pointer ${
                   active
                     ? 'text-[#F5EAD6] border-b-2 border-[#C82333]'
                     : 'text-[#A99F8C]'
@@ -437,6 +537,23 @@ export default function App() {
 
       {/* Main Dedicated Screen Viewport */}
       <main className="relative z-10 flex-1 max-w-[1280px] w-full mx-auto px-4 sm:px-6 py-5 sm:py-6 space-y-5">
+        {/* Cloud Sync Error Alert (dismissible, only appears on real cloud sync errors) */}
+        {store.cloudError && (
+          <div
+            role="alert"
+            className="px-4 py-3 text-sm font-mono border bg-[#361017] border-[#9E1B24] text-[#F8C6CB] flex items-center justify-between gap-4"
+          >
+            <span>{store.cloudError}</span>
+            <button
+              type="button"
+              onClick={store.clearCloudError}
+              className="text-xs underline cursor-pointer shrink-0"
+            >
+              Cerrar
+            </button>
+          </div>
+        )}
+
         {/* Inline Feedback Alert */}
         {bannerFeedback && (
           <div
@@ -493,17 +610,17 @@ export default function App() {
                   value={searchQuery}
                   onChange={(e) => setSearchQuery(e.target.value)}
                   placeholder="Buscar tarea..."
-                  className="w-full pl-9 pr-3 py-2 bg-[#090C14] border border-[#6E5321]/75 text-base text-[#EDE3CE] placeholder:text-[#777165] focus:outline-none focus:border-[#E6C67A]"
+                  className="w-full pl-9 pr-3 py-2 bg-[#090C14] border border-[#6E5321]/75 text-sm text-[#EDE3CE] placeholder:text-[#777165] focus:outline-none focus:border-[#E6C67A]"
                 />
               </div>
             </div>
 
             {/* Status Segmented Tabs + Priority Select */}
-            <div className="flex flex-wrap items-center justify-between gap-3 pt-2 border-t border-[#C8A253]/20">
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pt-2 border-t border-[#C8A253]/20">
               <div
                 role="tablist"
                 aria-label="Filtrar por estado"
-                className="flex flex-nowrap items-center gap-1 bg-[#090C14] p-1 border border-[#6E5321]/55 overflow-x-auto max-w-full"
+                className="flex items-center justify-between w-full sm:inline-flex sm:w-auto gap-0.5 sm:gap-1 bg-[#090C14] p-1 border border-[#6E5321]/55"
               >
                 {(
                   [
@@ -521,7 +638,7 @@ export default function App() {
                       aria-selected={active}
                       type="button"
                       onClick={() => setStatusFilter(tab.id)}
-                      className={`px-2.5 sm:px-3 py-1.5 text-xs font-mono cursor-pointer transition-colors whitespace-nowrap shrink-0 ${
+                      className={`px-2 sm:px-3 py-2 sm:py-1.5 text-[11px] sm:text-xs font-mono text-center cursor-pointer transition-colors whitespace-nowrap ${
                         active
                           ? 'bg-[#8A1620] text-[#F7EFE0] font-semibold'
                           : 'text-[#A99F8C] hover:text-[#EDE3CE]'
@@ -533,7 +650,7 @@ export default function App() {
                 })}
               </div>
 
-              <div className="flex items-center gap-2">
+              <div className="flex items-center justify-between sm:justify-start gap-2">
                 <label htmlFor="priority-filter" className="text-xs font-mono text-[#A99F8C]">
                   Prioridad
                 </label>
@@ -543,7 +660,7 @@ export default function App() {
                   onChange={(e) =>
                     setPriorityFilter(e.target.value as 'todas' | TaskPriority)
                   }
-                  className="px-2.5 py-1.5 bg-[#090C14] border border-[#6E5321]/70 text-base font-mono text-[#EDE3CE] focus:outline-none focus:border-[#E6C67A]"
+                  className="px-2.5 py-1.5 bg-[#090C14] border border-[#6E5321]/70 text-xs font-mono text-[#EDE3CE] focus:outline-none focus:border-[#E6C67A]"
                 >
                   <option value="todas">Todas</option>
                   <option value="critica">Crítica</option>
@@ -650,17 +767,17 @@ export default function App() {
                       key={task.id}
                       className="grimoire-row border border-[#313B52]/90 px-3.5 py-3 flex items-center gap-3.5"
                     >
-                      {/* Complete Checkbox Button */}
+                      {/* Complete Checkbox Button (40px touch target on mobile) */}
                       <button
                         type="button"
-                        onClick={() => void store.toggleTaskComplete(task)}
+                        onClick={() => void handleToggleTaskComplete(task)}
                         aria-label={
                           done
                             ? `Marcar "${task.title}" como pendiente`
                             : `Marcar "${task.title}" como completada`
                         }
                         aria-pressed={done}
-                        className={`w-7 h-7 shrink-0 border flex items-center justify-center cursor-pointer transition-colors focus-visible:outline-2 focus-visible:outline-[#E6C67A] ${
+                        className={`w-10 h-10 sm:w-8 sm:h-8 shrink-0 border flex items-center justify-center cursor-pointer transition-colors focus-visible:outline-2 focus-visible:outline-[#E6C67A] ${
                           done
                             ? 'bg-[#2E6EA3] border-[#7CC8FF] text-[#F5EAD6]'
                             : 'bg-[#090C14] border-[#C8A253]/75 hover:border-[#E6C67A] text-transparent hover:text-[#C8A253]/60'
@@ -758,16 +875,16 @@ export default function App() {
                         </div>
                       </button>
 
-                      {/* Quick Telegram Send Button */}
+                      {/* Quick Telegram Send Button (40px touch target) */}
                       <button
                         type="button"
                         onClick={() => void handleSendTaskTelegram(task)}
                         disabled={sendingTelegramTaskId === task.id}
                         aria-label={`Enviar recordatorio de "${task.title}" a Telegram`}
                         title="Enviar recordatorio a Telegram"
-                        className="p-2 shrink-0 border border-[#3B82C4]/55 bg-[#102038] hover:bg-[#19355C] text-[#9FD2FF] disabled:opacity-50 cursor-pointer focus-visible:outline-2 focus-visible:outline-[#67B8F7]"
+                        className="w-10 h-10 sm:w-9 sm:h-9 shrink-0 flex items-center justify-center border border-[#3B82C4]/55 bg-[#102038] hover:bg-[#19355C] text-[#9FD2FF] disabled:opacity-50 cursor-pointer focus-visible:outline-2 focus-visible:outline-[#67B8F7]"
                       >
-                        <Send className="w-3.5 h-3.5" />
+                        <Send className="w-4 h-4" />
                       </button>
                     </div>
                   );
@@ -783,6 +900,7 @@ export default function App() {
             tasks={store.tasks}
             categories={store.categories}
             onSelectTask={(task) => setSelectedTaskId(task.id)}
+            onToggleTaskComplete={(task) => void handleToggleTaskComplete(task)}
             onCreateTaskForDate={(dateKey) => openNewTaskModal(dateKey)}
           />
         )}
@@ -800,12 +918,19 @@ export default function App() {
               });
             }}
             onDeleteCategory={async (cat) => {
-              await store.deleteCategory(cat);
-              if (categoryFilter === cat.id) setCategoryFilter('todas');
-              setBannerFeedback({
-                type: 'ok',
-                text: `Categoría "${cat.name}" eliminada.`,
-              });
+              try {
+                await store.deleteCategory(cat);
+                if (categoryFilter === cat.id) setCategoryFilter('todas');
+                setBannerFeedback({
+                  type: 'ok',
+                  text: `Categoría "${cat.name}" eliminada.`,
+                });
+              } catch (err) {
+                setBannerFeedback({
+                  type: 'err',
+                  text: err instanceof Error ? err.message : 'No se pudo eliminar la categoría.',
+                });
+              }
             }}
             onFilterByCategory={(catId) => {
               setCategoryFilter(catId);
@@ -832,8 +957,8 @@ export default function App() {
               setCategoryFilter(catId);
               setActiveTab('tareas');
             }}
-            onReopenTask={(t) => void store.toggleTaskComplete(t)}
-            onDeleteTask={(t) => void store.deleteTask(t)}
+            onReopenTask={(t) => void handleToggleTaskComplete(t)}
+            onDeleteTask={(t) => void handleDeleteTask(t)}
           />
         )}
 
@@ -862,12 +987,9 @@ export default function App() {
           Boolean(selectedTask) && sendingTelegramTaskId === selectedTask?.id
         }
         onClose={() => setSelectedTaskId(null)}
-        onToggleComplete={(t) => void store.toggleTaskComplete(t)}
+        onToggleComplete={(t) => void handleToggleTaskComplete(t)}
         onEdit={openEditTaskModal}
-        onDelete={(t) => {
-          void store.deleteTask(t);
-          setSelectedTaskId(null);
-        }}
+        onDelete={(t) => void handleDeleteTask(t)}
         onSendTelegram={(t) => void handleSendTaskTelegram(t)}
       />
 

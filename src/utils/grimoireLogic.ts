@@ -531,7 +531,14 @@ export function findDueReminderTasks(
 }
 
 export function generateSafeId(prefix: string): string {
-  const rand = Math.random().toString(36).slice(2, 8);
+  let rand = '';
+  if (typeof globalThis.crypto !== 'undefined' && typeof globalThis.crypto.getRandomValues === 'function') {
+    const bytes = new Uint8Array(6);
+    globalThis.crypto.getRandomValues(bytes);
+    rand = Array.from(bytes, (b) => b.toString(36).padStart(2, '0')).join('').slice(0, 8);
+  } else {
+    rand = Math.random().toString(36).slice(2, 10);
+  }
   const stamp = Date.now().toString(36);
   return `${prefix}_${stamp}_${rand}`.replace(/[^a-zA-Z0-9_-]/g, '');
 }

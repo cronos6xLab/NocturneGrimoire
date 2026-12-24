@@ -78,6 +78,17 @@ export interface UserProfile {
   updatedAt: string;
 }
 
+export interface TelegramDispatchEvent {
+  taskId: string;
+  taskTitle: string;
+  chatId: string;
+  triggerAtMs: number;
+  messageId: number | null;
+  sentAt: string;
+  deliveryStatus: 'enviada' | 'error';
+  detail: string;
+}
+
 export interface TelegramServerStatus {
   configured: boolean;
   source: 'env' | 'session' | 'none';
@@ -86,6 +97,7 @@ export interface TelegramServerStatus {
   hasDefaultChatId: boolean;
   defaultChatIdMasked: string | null;
   scheduledCount?: number;
+  recentDispatches?: TelegramDispatchEvent[];
 }
 
 export interface HudStats {

@@ -26,6 +26,7 @@ import {
   googleProvider,
   handleFirestoreError,
   OperationType,
+  reportFirestoreError,
 } from '../firebase';
 import {
   createSeedTasks,
@@ -107,6 +108,7 @@ export function useGrimoireStore() {
   const [authReady, setAuthReady] = useState(false);
   const [authBusy, setAuthBusy] = useState(false);
   const [authError, setAuthError] = useState<string | null>(null);
+  const [cloudError, setCloudError] = useState<string | null>(null);
   const [loadingCloud, setLoadingCloud] = useState(false);
 
   const initialLocal = readLocalState();
@@ -140,6 +142,7 @@ export function useGrimoireStore() {
 
     async function bootCloudStore(activeUid: string, activeUser: User) {
       setLoadingCloud(true);
+      setCloudError(null);
       const userDocPath = `users/${activeUid}`;
       const userRef = doc(db, 'users', activeUid);
 
@@ -178,7 +181,8 @@ export function useGrimoireStore() {
         }
       } catch (err) {
         if (!cancelled) {
-          handleFirestoreError(err, OperationType.WRITE, userDocPath);
+          setCloudError(reportFirestoreError(err, OperationType.WRITE, userDocPath));
+          setLoadingCloud(false);
         }
         return;
       }
@@ -198,13 +202,19 @@ export function useGrimoireStore() {
               xp: Number(d.xp || 0),
               level: Number(d.level || 1),
               telegramChatId: String(d.telegramChatId || ''),
-              reminderMinutesBefore: Number(d.reminderMinutesBefore || 30),
+              reminderMinutesBefore:
+                typeof d.reminderMinutesBefore === 'number' ? d.reminderMinutesBefore : 30,
               autoNotifyEnabled: Boolean(d.autoNotifyEnabled),
               createdAt: toIsoString(d.createdAt),
               updatedAt: toIsoString(d.updatedAt),
             });
           },
-          (error) => handleFirestoreError(error, OperationType.GET, userDocPath)
+          (error) => {
+            if (!cancelled) {
+              setCloudError(reportFirestoreError(error, OperationType.GET, userDocPath));
+              setLoadingCloud(false);
+            }
+          }
         )
       );
 
@@ -237,7 +247,12 @@ export function useGrimoireStore() {
               .sort((a, b) => Date.parse(a.createdAt) - Date.parse(b.createdAt));
             setCategories(nextCats.length > 0 ? nextCats : DEFAULT_CATEGORIES);
           },
-          (error) => handleFirestoreError(error, OperationType.LIST, catsPath)
+          (error) => {
+            if (!cancelled) {
+              setCloudError(reportFirestoreError(error, OperationType.LIST, catsPath));
+              setLoadingCloud(false);
+            }
+          }
         )
       );
 
@@ -278,7 +293,12 @@ export function useGrimoireStore() {
             setTasks(nextTasks);
             setLoadingCloud(false);
           },
-          (error) => handleFirestoreError(error, OperationType.LIST, tasksPath)
+          (error) => {
+            if (!cancelled) {
+              setCloudError(reportFirestoreError(error, OperationType.LIST, tasksPath));
+              setLoadingCloud(false);
+            }
+          }
         )
       );
 
@@ -310,7 +330,11 @@ export function useGrimoireStore() {
               .sort((a, b) => Date.parse(b.createdAt) - Date.parse(a.createdAt));
             setLogs(nextLogs);
           },
-          (error) => handleFirestoreError(error, OperationType.LIST, logsPath)
+          (error) => {
+            if (!cancelled) {
+              setCloudError(reportFirestoreError(error, OperationType.LIST, logsPath));
+            }
+          }
         )
       );
     }
@@ -330,8 +354,16 @@ export function useGrimoireStore() {
       await signInWithPopup(auth, googleProvider);
     } catch (err) {
       const msg = err instanceof Error ? err.message : 'No se pudo iniciar sesión con Google.';
-      if (!msg.includes('popup-closed-by-user')) {
-        setAuthError(msg);
+      if (msg.includes('popup-closed-by-user') || msg.includes('cancelled-popup-request')) {
+        // User closed the popup intentionally
+      } else if (msg.includes('popup-blocked')) {
+        setAuthError('El navegador bloqueó la ventana de Google. Permite ventanas emergentes e inténtalo de nuevo.');
+      } else if (msg.includes('unauthorized-domain')) {
+        setAuthError('Este dominio no está autorizado para iniciar sesión con Google.');
+      } else if (msg.includes('network-request-failed')) {
+        setAuthError('No hubo conexión con el servicio de inicio de sesión. Intenta de nuevo.');
+      } else {
+        setAuthError('No se pudo iniciar sesión con Google. Inténtalo nuevamente.');
       }
     } finally {
       setAuthBusy(false);
@@ -340,6 +372,7 @@ export function useGrimoireStore() {
 
   const signOutUser = useCallback(async () => {
     setAuthBusy(true);
+    setCloudError(null);
     try {
       await signOut(auth);
       const local = readLocalState();
@@ -437,6 +470,8 @@ export function useGrimoireStore() {
 
       if (payload.id) {
         const existingTask = tasks.find((t) => t.id === payload.id);
+        const nextNotified =
+          payload.dueAt !== existingTask?.dueAt ? false : (existingTask?.notified ?? false);
         const taskPath = `users/${uid}/tasks/${payload.id}`;
         try {
           await updateDoc(doc(db, 'users', uid, 'tasks', payload.id), {
@@ -446,6 +481,7 @@ export function useGrimoireStore() {
             priority: payload.priority,
             dueAt: payload.dueAt,
             reminderEnabled: payload.reminderEnabled,
+            notified: nextNotified,
             xpReward,
             links: payload.links,
             images: payload.images,
@@ -462,7 +498,7 @@ export function useGrimoireStore() {
             status: existingTask?.status ?? 'pendiente',
             dueAt: payload.dueAt,
             reminderEnabled: payload.reminderEnabled,
-            notified: existingTask?.notified ?? false,
+            notified: nextNotified,
             xpReward,
             links: payload.links,
             images: payload.images,
@@ -687,12 +723,24 @@ export function useGrimoireStore() {
 
       const path = `users/${uid}/categories/${category.id}`;
       try {
-        await deleteDoc(doc(db, 'users', uid, 'categories', category.id));
+        const batch = writeBatch(db);
+        if (fallbackCat) {
+          for (const t of tasks) {
+            if (t.categoryId === category.id) {
+              batch.update(doc(db, 'users', uid, 'tasks', t.id), {
+                categoryId: fallbackCat.id,
+                updatedAt: serverTimestamp(),
+              });
+            }
+          }
+        }
+        batch.delete(doc(db, 'users', uid, 'categories', category.id));
+        await batch.commit();
       } catch (err) {
         handleFirestoreError(err, OperationType.DELETE, path);
       }
     },
-    [uid, categories]
+    [uid, categories, tasks]
   );
 
   const saveTelegramPreferences = useCallback(
@@ -766,11 +814,15 @@ export function useGrimoireStore() {
     [uid]
   );
 
+  const clearCloudError = useCallback(() => setCloudError(null), []);
+
   return {
     user,
     authReady,
     authBusy,
     authError,
+    cloudError,
+    clearCloudError,
     loadingCloud,
     categories,
     tasks,

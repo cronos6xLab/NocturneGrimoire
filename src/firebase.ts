@@ -1,6 +1,6 @@
 import { initializeApp } from 'firebase/app';
 import { getAuth, GoogleAuthProvider } from 'firebase/auth';
-import { doc, getDocFromServer, getFirestore } from 'firebase/firestore';
+import { getFirestore } from 'firebase/firestore';
 import firebaseConfig from '../firebase-applet-config.json';
 
 const app = initializeApp(firebaseConfig);
@@ -37,40 +37,34 @@ export interface FirestoreErrorInfo {
   };
 }
 
+export function reportFirestoreError(
+  error: unknown,
+  operationType: OperationType,
+  path: string | null
+): string {
+  const rawMessage = error instanceof Error ? error.message : String(error);
+  console.error('Firestore Error:', {
+    operationType,
+    path,
+    authenticated: Boolean(auth.currentUser),
+    emailVerified: Boolean(auth.currentUser?.emailVerified),
+    message: rawMessage,
+  });
+
+  if (rawMessage.includes('permission-denied') || rawMessage.includes('PERMISSION_DENIED')) {
+    return 'No se pudo sincronizar con la nube porque tu cuenta requiere verificación o permisos vigentes.';
+  }
+  if (rawMessage.includes('unavailable') || rawMessage.includes('offline')) {
+    return 'Sin conexión temporal con la nube. Tus cambios se intentarán sincronizar al recuperar señal.';
+  }
+  return 'No se pudo completar la operación en la nube. Verifica tu sesión e inténtalo de nuevo.';
+}
+
 export function handleFirestoreError(
   error: unknown,
   operationType: OperationType,
   path: string | null
 ): never {
-  const errInfo: FirestoreErrorInfo = {
-    error: error instanceof Error ? error.message : String(error),
-    authInfo: {
-      userId: auth.currentUser?.uid,
-      email: auth.currentUser?.email,
-      emailVerified: auth.currentUser?.emailVerified,
-      isAnonymous: auth.currentUser?.isAnonymous,
-      tenantId: auth.currentUser?.tenantId,
-      providerInfo:
-        auth.currentUser?.providerData?.map((provider) => ({
-          providerId: provider.providerId,
-          email: provider.email,
-        })) || [],
-    },
-    operationType,
-    path,
-  };
-  console.error('Firestore Error: ', JSON.stringify(errInfo));
-  throw new Error(JSON.stringify(errInfo));
+  const safeMessage = reportFirestoreError(error, operationType, path);
+  throw new Error(safeMessage);
 }
-
-async function testConnection() {
-  try {
-    await getDocFromServer(doc(db, 'test', 'connection'));
-  } catch (error) {
-    if (error instanceof Error && error.message.includes('the client is offline')) {
-      console.error('Please check your Firebase configuration.');
-    }
-  }
-}
-
-void testConnection();

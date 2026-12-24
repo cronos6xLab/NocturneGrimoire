@@ -1,3 +1,4 @@
+import { useState } from 'react';
 import { RotateCcw, Trash2 } from 'lucide-react';
 import type { TaskCategory, TaskItem } from '../types/grimoire';
 import { formatSpanishDateTime } from '../utils/grimoireLogic';
@@ -16,6 +17,7 @@ export function ChronicleView({
   onReopenTask,
   onDeleteTask,
 }: ChronicleViewProps) {
+  const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
   const completedTasks = tasks
     .filter((t) => t.status === 'completada')
     .sort((a, b) => Date.parse(b.updatedAt) - Date.parse(a.updatedAt));
@@ -82,24 +84,49 @@ export function ChronicleView({
                       </div>
                     </div>
 
-                    <div className="flex items-center gap-2 shrink-0">
-                      <button
-                        type="button"
-                        onClick={() => onReopenTask(task)}
-                        aria-label={`Reabrir tarea ${task.title}`}
-                        className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-mono border border-[#7A5932] bg-[#F5ECD7] hover:bg-[#E7D5AE] text-[#23170F] cursor-pointer whitespace-nowrap"
-                      >
-                        <RotateCcw className="w-3.5 h-3.5" />
-                        Reabrir
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => onDeleteTask(task)}
-                        aria-label={`Eliminar tarea ${task.title}`}
-                        className="p-1.5 border border-[#8A1620]/60 bg-[#F5ECD7] hover:bg-[#E5C6C2] text-[#8A1620] cursor-pointer"
-                      >
-                        <Trash2 className="w-3.5 h-3.5" />
-                      </button>
+                    <div className="flex flex-wrap items-center gap-2 shrink-0">
+                      {confirmDeleteId === task.id ? (
+                        <div className="flex items-center gap-1.5 px-2.5 py-1 border border-[#8A1620] bg-[#EED9C2]">
+                          <span className="text-xs font-mono text-[#7D141D]">¿Eliminar?</span>
+                          <button
+                            type="button"
+                            onClick={() => setConfirmDeleteId(null)}
+                            className="px-2 py-1 text-xs font-mono border border-[#7A5932] bg-[#F5ECD7] text-[#23170F] cursor-pointer"
+                          >
+                            No
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setConfirmDeleteId(null);
+                              onDeleteTask(task);
+                            }}
+                            className="px-2 py-1 text-xs font-mono font-bold border border-[#7D141D] bg-[#8A1620] text-[#F7EFE0] cursor-pointer"
+                          >
+                            Sí
+                          </button>
+                        </div>
+                      ) : (
+                        <>
+                          <button
+                            type="button"
+                            onClick={() => onReopenTask(task)}
+                            aria-label={`Reabrir tarea ${task.title}`}
+                            className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-mono border border-[#7A5932] bg-[#F5ECD7] hover:bg-[#E7D5AE] text-[#23170F] cursor-pointer whitespace-nowrap"
+                          >
+                            <RotateCcw className="w-3.5 h-3.5" />
+                            Reabrir
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => setConfirmDeleteId(task.id)}
+                            aria-label={`Eliminar tarea ${task.title}`}
+                            className="p-2.5 border border-[#8A1620]/60 bg-[#F5ECD7] hover:bg-[#E5C6C2] text-[#8A1620] cursor-pointer"
+                          >
+                            <Trash2 className="w-4 h-4" />
+                          </button>
+                        </>
+                      )}
                     </div>
                   </article>
                 );

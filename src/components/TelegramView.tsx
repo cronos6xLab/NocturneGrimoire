@@ -1,4 +1,4 @@
-import { useState, type FormEvent } from 'react';
+import { useEffect, useState, type FormEvent } from 'react';
 import { Bell, CheckCircle2, KeyRound, RefreshCw, Search, Send, Unlink } from 'lucide-react';
 import type {
   NotificationLog,
@@ -56,6 +56,18 @@ export function TelegramView({
   const [detectedChats, setDetectedChats] = useState<DetectedChat[]>([]);
   const [busyAction, setBusyAction] = useState<string | null>(null);
 
+  // Sync form inputs whenever profile hydrates from Firestore (e.g., after Google sign-in)
+  useEffect(() => {
+    setChatIdInput(profile.telegramChatId);
+    setMinutesBefore(profile.reminderMinutesBefore);
+    setAutoNotify(profile.autoNotifyEnabled);
+  }, [
+    profile.ownerId,
+    profile.telegramChatId,
+    profile.reminderMinutesBefore,
+    profile.autoNotifyEnabled,
+  ]);
+
   async function handleLinkSessionBot(e: FormEvent) {
     e.preventDefault();
     const err = validateTelegramBotToken(sessionToken);
@@ -69,7 +81,10 @@ export function TelegramView({
     try {
       const res = await fetch('/api/telegram/session-bot', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: {
+          'Content-Type': 'application/json',
+          'X-Requested-With': 'NocturneGrimoire',
+        },
         body: JSON.stringify({ botToken: sessionToken.trim() }),
       });
       const data = (await res.json()) as {
@@ -101,7 +116,10 @@ export function TelegramView({
   async function handleUnlinkSessionBot() {
     setBusyAction('unlink-token');
     try {
-      await fetch('/api/telegram/session-bot', { method: 'DELETE' });
+      await fetch('/api/telegram/session-bot', {
+        method: 'DELETE',
+        headers: { 'X-Requested-With': 'NocturneGrimoire' },
+      });
       await onRefreshStatus();
       setTokenFeedback({ type: 'ok', text: 'Token de sesión desconectado del servidor.' });
     } finally {
@@ -113,7 +131,10 @@ export function TelegramView({
     setBusyAction('detect-chat');
     setChatFeedback(null);
     try {
-      const res = await fetch('/api/telegram/detect-chat', { method: 'POST' });
+      const res = await fetch('/api/telegram/detect-chat', {
+        method: 'POST',
+        headers: { 'X-Requested-With': 'NocturneGrimoire' },
+      });
       const data = (await res.json()) as { ok?: boolean; chats?: DetectedChat[]; error?: string };
       if (!res.ok || !data.ok) {
         setChatFeedback({
@@ -241,11 +262,11 @@ export function TelegramView({
 
   return (
     <div className="space-y-5 max-w-4xl mx-auto">
-      {/* Sub-navigation separating each Telegram card into its own focused screen */}
+      {/* Sub-navigation unified with Profile & Categories crimson/gold segmented tabs */}
       <div
         role="tablist"
         aria-label="Secciones de Telegram"
-        className="flex flex-nowrap overflow-x-auto border-b border-[#3B82C4]/35"
+        className="inline-flex flex-nowrap items-center gap-1 bg-[#090C14] p-1 border border-[#6E5321]/65 overflow-x-auto max-w-full"
       >
         {tabs.map((tab) => {
           const isActive = activeSection === tab.id;
@@ -256,10 +277,10 @@ export function TelegramView({
               role="tab"
               aria-selected={isActive}
               onClick={() => setActiveSection(tab.id)}
-              className={`px-4 py-2.5 text-xs sm:text-sm font-gothic font-semibold uppercase tracking-[0.1em] border-b-2 transition-colors cursor-pointer whitespace-nowrap shrink-0 ${
+              className={`px-3.5 py-2 text-xs font-gothic font-semibold uppercase tracking-wider transition-colors cursor-pointer whitespace-nowrap shrink-0 ${
                 isActive
-                  ? 'border-[#67B8F7] text-[#F2E6CE] bg-[#122847]/45'
-                  : 'border-transparent text-[#A99F8C] hover:text-[#EDE3CE]'
+                  ? 'bg-[#8A1620] text-[#F7EFE0]'
+                  : 'text-[#A99F8C] hover:text-[#EDE3CE]'
               }`}
             >
               {tab.label}
@@ -291,7 +312,7 @@ export function TelegramView({
               type="button"
               onClick={() => void onRefreshStatus()}
               aria-label="Actualizar estado del bot"
-              className="p-2 border border-[#3B82C4]/50 bg-[#122847]/60 hover:bg-[#19365E] text-[#D8ECFF] cursor-pointer"
+              className="p-2.5 border border-[#3B82C4]/50 bg-[#122847]/60 hover:bg-[#19365E] text-[#D8ECFF] cursor-pointer"
             >
               <RefreshCw className="w-4 h-4" />
             </button>

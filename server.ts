@@ -19,16 +19,55 @@ interface BotIdentity {
 
 interface ScheduledReminder {
   taskId: string;
+  taskTitle: string;
   chatId: string;
   triggerAtMs: number;
   message: string;
   sent: boolean;
+  attempts: number;
+}
+
+interface DispatchedReminder {
+  taskId: string;
+  taskTitle: string;
+  chatId: string;
+  triggerAtMs: number;
+  messageId: number | null;
+  sentAt: string;
+  deliveryStatus: 'enviada' | 'error';
+  detail: string;
 }
 
 // Server-side in-memory session token and scheduled reminders (never echoed to clients)
 let sessionBotToken: string | null = null;
 let cachedIdentity: { tokenFingerprint: string; identity: BotIdentity } | null = null;
 const scheduledReminders = new Map<string, ScheduledReminder>();
+const dispatchedReminders = new Map<string, DispatchedReminder>();
+const acknowledgedTriggers = new Map<string, number>();
+
+function pruneDispatchCaches() {
+  const cutoff = Date.now() - 24 * 3600_000;
+  for (const [id, entry] of dispatchedReminders.entries()) {
+    if (Date.parse(entry.sentAt) < cutoff) {
+      dispatchedReminders.delete(id);
+    }
+  }
+  while (dispatchedReminders.size > 200) {
+    const oldestKey = dispatchedReminders.keys().next().value;
+    if (!oldestKey) break;
+    dispatchedReminders.delete(oldestKey);
+  }
+  while (acknowledgedTriggers.size > 500) {
+    const oldestKey = acknowledgedTriggers.keys().next().value;
+    if (!oldestKey) break;
+    acknowledgedTriggers.delete(oldestKey);
+  }
+}
+
+function getRecentDispatches(): DispatchedReminder[] {
+  pruneDispatchCaches();
+  return Array.from(dispatchedReminders.values());
+}
 
 function getActiveBotToken(): { token: string | null; source: 'env' | 'session' | 'none' } {
   const envToken = process.env.TELEGRAM_BOT_TOKEN?.trim() || '';
@@ -114,6 +153,7 @@ async function processDueScheduledReminders() {
 
     // Mark sent before network call to avoid duplicate sends on overlapping ticks
     item.sent = true;
+    item.attempts += 1;
     const result = await callTelegramApi<{ message_id?: number }>(token, 'sendMessage', {
       chat_id: item.chatId,
       text: item.message,
@@ -121,25 +161,124 @@ async function processDueScheduledReminders() {
     });
 
     if (result.ok) {
+      const msgId = result.result?.message_id ?? null;
+      dispatchedReminders.set(taskId, {
+        taskId,
+        taskTitle: item.taskTitle,
+        chatId: item.chatId,
+        triggerAtMs: item.triggerAtMs,
+        messageId: msgId,
+        sentAt: new Date().toISOString(),
+        deliveryStatus: 'enviada',
+        detail: msgId ? `Automático (ID #${msgId})` : 'Enviado automáticamente por Telegram',
+      });
       scheduledReminders.delete(taskId);
-    } else {
-      // Retry next cycle if transient failure; drop if permanently invalid after keeping once
+      pruneDispatchCaches();
+    } else if (item.attempts < 2) {
+      // Retry once after 2 minutes for transient network glitches
       item.sent = false;
       item.triggerAtMs = now + 120_000;
+    } else {
+      dispatchedReminders.set(taskId, {
+        taskId,
+        taskTitle: item.taskTitle,
+        chatId: item.chatId,
+        triggerAtMs: item.triggerAtMs,
+        messageId: null,
+        sentAt: new Date().toISOString(),
+        deliveryStatus: 'error',
+        detail: (result.description || 'No se pudo entregar el recordatorio automático.').slice(0, 220),
+      });
+      scheduledReminders.delete(taskId);
+      pruneDispatchCaches();
     }
   }
+}
+
+const MAX_REMINDERS_PER_QUEUE = 100;
+const RATE_BUCKETS = new Map<string, { count: number; resetAt: number }>();
+
+function createRateLimiter(maxRequests: number, windowMs: number) {
+  return (req: Request, res: Response, next: () => void) => {
+    const ip = req.ip || req.socket.remoteAddress || 'unknown';
+    const key = `${req.path}:${ip}`;
+    const now = Date.now();
+    const bucket = RATE_BUCKETS.get(key);
+    if (!bucket || now > bucket.resetAt) {
+      RATE_BUCKETS.set(key, { count: 1, resetAt: now + windowMs });
+      // Bound map growth under high cardinality
+      if (RATE_BUCKETS.size > 2000) {
+        for (const [k, v] of RATE_BUCKETS.entries()) {
+          if (now > v.resetAt) RATE_BUCKETS.delete(k);
+        }
+      }
+      next();
+      return;
+    }
+    if (bucket.count >= maxRequests) {
+      res.status(429).json({
+        ok: false,
+        error: 'Demasiadas solicitudes al bot de Telegram. Espera un minuto e inténtalo de nuevo.',
+      });
+      return;
+    }
+    bucket.count += 1;
+    next();
+  };
+}
+
+function verifyMutationOrigin(req: Request, res: Response, next: () => void) {
+  // Require custom header on mutating API calls to block cross-site form/CORS CSRF
+  if (req.get('x-requested-with') !== 'NocturneGrimoire') {
+    res.status(403).json({
+      ok: false,
+      error: 'Solicitud rechazada: falta la cabecera de verificación de aplicación.',
+    });
+    return;
+  }
+
+  const origin = req.get('origin');
+  if (origin) {
+    try {
+      const originHost = new URL(origin).host.toLowerCase();
+      const expectedHost = (req.get('x-forwarded-host') || req.get('host') || '')
+        .split(',')[0]
+        .trim()
+        .toLowerCase();
+      if (expectedHost && originHost !== expectedHost) {
+        res.status(403).json({
+          ok: false,
+          error: 'Solicitud rechazada: origen no autorizado.',
+        });
+        return;
+      }
+    } catch {
+      res.status(403).json({
+        ok: false,
+        error: 'Solicitud rechazada: cabecera Origin inválida.',
+      });
+      return;
+    }
+  }
+  next();
 }
 
 async function startServer() {
   const app = express();
   const isProd = process.env.NODE_ENV === 'production';
 
+  app.set('trust proxy', 1);
   app.disable('x-powered-by');
   app.use((_req, res, next) => {
     res.setHeader('X-Content-Type-Options', 'nosniff');
+    res.setHeader('Referrer-Policy', 'no-referrer');
+    res.setHeader('Permissions-Policy', 'camera=(), microphone=(), geolocation=()');
     next();
   });
   app.use(express.json({ limit: '64kb' }));
+
+  const strictTelegramLimiter = createRateLimiter(20, 60_000);
+  const scheduleLimiter = createRateLimiter(60, 60_000);
 
   // Background automatic reminder loop (runs every 15s on the server)
   setInterval(() => {
@@ -151,6 +290,7 @@ async function startServer() {
     const defaultChat = process.env.TELEGRAM_CHAT_ID?.trim() || '';
     const hasDefaultChatId = TELEGRAM_CHAT_ID_REGEX.test(defaultChat);
     const activeScheduled = Array.from(scheduledReminders.values()).filter((r) => !r.sent).length;
+    const recentDispatches = getRecentDispatches();
 
     if (!token) {
       res.json({
@@ -161,6 +301,7 @@ async function startServer() {
         hasDefaultChatId,
         defaultChatIdMasked: hasDefaultChatId ? maskChatId(defaultChat) : null,
         scheduledCount: activeScheduled,
+        recentDispatches,
       });
       return;
     }
@@ -174,10 +315,20 @@ async function startServer() {
       hasDefaultChatId,
       defaultChatIdMasked: hasDefaultChatId ? maskChatId(defaultChat) : null,
       scheduledCount: activeScheduled,
+      recentDispatches,
     });
   });
 
-  app.post('/api/telegram/session-bot', async (req: Request, res: Response) => {
+  app.post('/api/telegram/session-bot', verifyMutationOrigin, strictTelegramLimiter, async (req: Request, res: Response) => {
+    const active = getActiveBotToken();
+    if (active.source === 'env') {
+      res.status(409).json({
+        ok: false,
+        error: 'El servidor ya utiliza un bot configurado mediante Secrets (TELEGRAM_BOT_TOKEN).',
+      });
+      return;
+    }
+
     const rawToken = typeof req.body?.botToken === 'string' ? req.body.botToken.trim() : '';
     if (!TELEGRAM_TOKEN_REGEX.test(rawToken)) {
       res.status(400).json({
@@ -212,23 +363,32 @@ async function startServer() {
     });
   });
 
-  app.delete('/api/telegram/session-bot', (_req: Request, res: Response) => {
+  app.delete('/api/telegram/session-bot', verifyMutationOrigin, strictTelegramLimiter, (_req: Request, res: Response) => {
     sessionBotToken = null;
     cachedIdentity = null;
     scheduledReminders.clear();
+    dispatchedReminders.clear();
+    acknowledgedTriggers.clear();
     res.json({ ok: true });
   });
 
-  app.post('/api/telegram/schedule', (req: Request, res: Response) => {
+  app.post('/api/telegram/schedule', verifyMutationOrigin, scheduleLimiter, (req: Request, res: Response) => {
     const items = Array.isArray(req.body?.reminders) ? req.body.reminders : [];
     const fallbackChatId = process.env.TELEGRAM_CHAT_ID?.trim() || '';
+    const now = Date.now();
+    const minTriggerMs = now - 30 * 24 * 3600_000;
+    const maxTriggerMs = now + 730 * 24 * 3600_000;
 
     const activeIds = new Set<string>();
     let accepted = 0;
 
-    for (const raw of items.slice(0, 100)) {
+    for (const raw of items.slice(0, MAX_REMINDERS_PER_QUEUE)) {
       if (!raw || typeof raw !== 'object') continue;
       const taskId = typeof raw.taskId === 'string' ? raw.taskId.trim() : '';
+      const taskTitle =
+        typeof raw.taskTitle === 'string' && raw.taskTitle.trim()
+          ? raw.taskTitle.trim().slice(0, 120)
+          : 'Recordatorio programado';
       const rawChat = typeof raw.chatId === 'string' ? raw.chatId.trim() : '';
       const chatId = rawChat || fallbackChatId;
       const message = typeof raw.message === 'string' ? raw.message.trim() : '';
@@ -239,9 +399,31 @@ async function startServer() {
         !TELEGRAM_CHAT_ID_REGEX.test(chatId) ||
         !message ||
         message.length > 2000 ||
-        !Number.isFinite(triggerAtMs)
+        !Number.isFinite(triggerAtMs) ||
+        triggerAtMs < minTriggerMs ||
+        triggerAtMs > maxTriggerMs
       ) {
         continue;
+      }
+
+      // Skip re-arming if this exact trigger was already dispatched or acknowledged
+      const priorDispatch = dispatchedReminders.get(taskId);
+      if (
+        priorDispatch &&
+        priorDispatch.deliveryStatus === 'enviada' &&
+        priorDispatch.triggerAtMs === triggerAtMs
+      ) {
+        continue;
+      }
+      if (acknowledgedTriggers.get(taskId) === triggerAtMs) {
+        continue;
+      }
+      // If user rescheduled to a new trigger time, clear stale dispatch records
+      if (priorDispatch && priorDispatch.triggerAtMs !== triggerAtMs) {
+        dispatchedReminders.delete(taskId);
+      }
+      if (acknowledgedTriggers.has(taskId) && acknowledgedTriggers.get(taskId) !== triggerAtMs) {
+        acknowledgedTriggers.delete(taskId);
       }
 
       activeIds.add(taskId);
@@ -258,10 +440,12 @@ async function startServer() {
 
       scheduledReminders.set(taskId, {
         taskId,
+        taskTitle,
         chatId,
         triggerAtMs,
         message,
         sent: false,
+        attempts: 0,
       });
       accepted++;
     }
@@ -274,10 +458,26 @@ async function startServer() {
     }
 
     void processDueScheduledReminders();
-    res.json({ ok: true, scheduledCount: accepted });
+    res.json({ ok: true, scheduledCount: accepted, recentDispatches: getRecentDispatches() });
   });
 
-  app.delete('/api/telegram/schedule/:taskId', (req: Request, res: Response) => {
+  app.post('/api/telegram/dispatches/ack', verifyMutationOrigin, scheduleLimiter, (req: Request, res: Response) => {
+    const items = Array.isArray(req.body?.items) ? req.body.items : [];
+    for (const raw of items.slice(0, 100)) {
+      if (!raw || typeof raw !== 'object') continue;
+      const taskId = typeof raw.taskId === 'string' ? raw.taskId.trim() : '';
+      const triggerAtMs = typeof raw.triggerAtMs === 'number' ? raw.triggerAtMs : NaN;
+      if (!TASK_ID_REGEX.test(taskId)) continue;
+      if (Number.isFinite(triggerAtMs)) {
+        acknowledgedTriggers.set(taskId, triggerAtMs);
+      }
+      dispatchedReminders.delete(taskId);
+    }
+    pruneDispatchCaches();
+    res.json({ ok: true });
+  });
+
+  app.delete('/api/telegram/schedule/:taskId', verifyMutationOrigin, scheduleLimiter, (req: Request, res: Response) => {
     const taskId = String(req.params.taskId || '').trim();
     if (TASK_ID_REGEX.test(taskId)) {
       scheduledReminders.delete(taskId);
@@ -285,7 +485,7 @@ async function startServer() {
     res.json({ ok: true });
   });
 
-  app.post('/api/telegram/detect-chat', async (_req: Request, res: Response) => {
+  app.post('/api/telegram/detect-chat', verifyMutationOrigin, strictTelegramLimiter, async (_req: Request, res: Response) => {
     const { token } = getActiveBotToken();
     if (!token) {
       res.status(400).json({
@@ -337,7 +537,7 @@ async function startServer() {
     });
   });
 
-  app.post('/api/telegram/send', async (req: Request, res: Response) => {
+  app.post('/api/telegram/send', verifyMutationOrigin, strictTelegramLimiter, async (req: Request, res: Response) => {
     const { token } = getActiveBotToken();
     if (!token) {
       res.status(400).json({

@@ -44,6 +44,16 @@ export function ParchmentDossier({
   onSendTelegram,
 }: ParchmentDossierProps) {
   const [lightboxImage, setLightboxImage] = useState<{ name: string; url: string } | null>(null);
+  const [confirmingDelete, setConfirmingDelete] = useState(false);
+  const [brokenImageIds, setBrokenImageIds] = useState<Set<string>>(new Set());
+  const [lightboxBroken, setLightboxBroken] = useState(false);
+
+  useEffect(() => {
+    setConfirmingDelete(false);
+    setBrokenImageIds(new Set());
+    setLightboxImage(null);
+    setLightboxBroken(false);
+  }, [task?.id]);
 
   useEffect(() => {
     if (!task) return;
@@ -90,7 +100,7 @@ export function ParchmentDossier({
             type="button"
             onClick={onClose}
             aria-label="Cerrar detalle de tarea"
-            className="p-1 text-[#A99F8C] hover:text-[#F2E6CE] cursor-pointer focus-visible:outline-2 focus-visible:outline-[#E6C67A]"
+            className="p-2.5 text-[#A99F8C] hover:text-[#F2E6CE] cursor-pointer focus-visible:outline-2 focus-visible:outline-[#E6C67A]"
           >
             <X className="w-5 h-5" />
           </button>
@@ -201,22 +211,44 @@ export function ParchmentDossier({
                 Imágenes adjuntas ({safeImages.length})
               </h4>
               <div className="grid grid-cols-2 gap-2.5">
-                {safeImages.map((img) => (
-                  <button
-                    key={img.id}
-                    type="button"
-                    onClick={() => setLightboxImage({ name: img.name, url: img.url })}
-                    aria-label={`Ampliar imagen ${img.name}`}
-                    className="group relative border-2 border-[#7A5932] bg-[#121622] overflow-hidden cursor-pointer focus-visible:outline-2 focus-visible:outline-[#8A1620]"
-                  >
-                    <img
-                      src={img.url}
-                      alt={img.name}
-                      referrerPolicy="no-referrer"
-                      className="w-full h-28 object-cover group-hover:scale-[1.03] transition-transform"
-                    />
-                  </button>
-                ))}
+                {safeImages.map((img) => {
+                  const isBroken = brokenImageIds.has(img.id);
+                  if (isBroken) {
+                    return (
+                      <div
+                        key={img.id}
+                        className="h-28 border-2 border-[#7A5932]/80 bg-[#121622] flex flex-col items-center justify-center gap-1.5 px-3 text-center text-[#A99F8C]"
+                      >
+                        <ImageIcon className="w-5 h-5 text-[#C8A253]" />
+                        <span className="text-[11px] font-mono leading-tight truncate max-w-full">
+                          Imagen no disponible
+                        </span>
+                      </div>
+                    );
+                  }
+                  return (
+                    <button
+                      key={img.id}
+                      type="button"
+                      onClick={() => {
+                        setLightboxBroken(false);
+                        setLightboxImage({ name: img.name, url: img.url });
+                      }}
+                      aria-label={`Ampliar imagen ${img.name}`}
+                      className="group relative border-2 border-[#7A5932] bg-[#121622] overflow-hidden cursor-pointer focus-visible:outline-2 focus-visible:outline-[#8A1620]"
+                    >
+                      <img
+                        src={img.url}
+                        alt={img.name}
+                        referrerPolicy="no-referrer"
+                        onError={() =>
+                          setBrokenImageIds((prev) => new Set(prev).add(img.id))
+                        }
+                        className="w-full h-28 object-cover group-hover:scale-[1.03] transition-transform"
+                      />
+                    </button>
+                  );
+                })}
               </div>
             </div>
           )}
@@ -275,23 +307,49 @@ export function ParchmentDossier({
             {sendingTelegram ? 'Enviando a Telegram...' : 'Enviar aviso a Telegram ahora'}
           </button>
 
-          <button
-            type="button"
-            onClick={() => onEdit(task)}
-            className="inline-flex items-center justify-center gap-1.5 px-3 py-2 text-xs font-mono cursor-pointer transition-colors whitespace-nowrap border border-[#6E5321] bg-[#151B28] hover:bg-[#1F2739] text-[#EDE3CE] focus-visible:outline-2 focus-visible:outline-[#E6C67A]"
-          >
-            <Edit3 className="w-3.5 h-3.5" />
-            Editar
-          </button>
+          {confirmingDelete ? (
+            <div className="col-span-2 flex items-center justify-between gap-2 px-3 py-2 border border-[#9E1B24] bg-[#280D13]">
+              <span className="text-xs font-mono text-[#F8C6CB]">
+                ¿Eliminar esta tarea?
+              </span>
+              <div className="flex items-center gap-2 shrink-0">
+                <button
+                  type="button"
+                  onClick={() => setConfirmingDelete(false)}
+                  className="px-3 py-1.5 text-xs font-mono border border-[#6E5321] bg-[#151B28] hover:bg-[#1F2739] text-[#EDE3CE] cursor-pointer"
+                >
+                  Cancelar
+                </button>
+                <button
+                  type="button"
+                  onClick={() => onDelete(task)}
+                  className="px-3 py-1.5 text-xs font-mono font-bold border border-[#C82333] bg-[#9E1B24] hover:bg-[#B81D29] text-[#F7EFE0] cursor-pointer"
+                >
+                  Confirmar
+                </button>
+              </div>
+            </div>
+          ) : (
+            <>
+              <button
+                type="button"
+                onClick={() => onEdit(task)}
+                className="inline-flex items-center justify-center gap-1.5 px-3 py-2.5 text-xs font-mono cursor-pointer transition-colors whitespace-nowrap border border-[#6E5321] bg-[#151B28] hover:bg-[#1F2739] text-[#EDE3CE] focus-visible:outline-2 focus-visible:outline-[#E6C67A]"
+              >
+                <Edit3 className="w-3.5 h-3.5" />
+                Editar
+              </button>
 
-          <button
-            type="button"
-            onClick={() => onDelete(task)}
-            className="inline-flex items-center justify-center gap-1.5 px-3 py-2 text-xs font-mono cursor-pointer transition-colors whitespace-nowrap border border-[#7D141D] bg-[#1E1015] hover:bg-[#3A141D] text-[#F4B6BC] focus-visible:outline-2 focus-visible:outline-[#C82333]"
-          >
-            <Trash2 className="w-3.5 h-3.5" />
-            Eliminar
-          </button>
+              <button
+                type="button"
+                onClick={() => setConfirmingDelete(true)}
+                className="inline-flex items-center justify-center gap-1.5 px-3 py-2.5 text-xs font-mono cursor-pointer transition-colors whitespace-nowrap border border-[#7D141D] bg-[#1E1015] hover:bg-[#3A141D] text-[#F4B6BC] focus-visible:outline-2 focus-visible:outline-[#C82333]"
+              >
+                <Trash2 className="w-3.5 h-3.5" />
+                Eliminar
+              </button>
+            </>
+          )}
         </div>
       </div>
 
@@ -301,21 +359,32 @@ export function ParchmentDossier({
           className="fixed inset-0 z-[60] bg-black/92 flex items-center justify-center p-4"
           onClick={() => setLightboxImage(null)}
         >
-          <div className="relative max-w-3xl max-h-[85vh] border-2 border-[#C8A253] bg-[#0B0E17] p-2">
+          <div
+            className="relative max-w-3xl max-h-[85vh] border-2 border-[#C8A253] bg-[#0B0E17] p-2"
+            onClick={(e) => e.stopPropagation()}
+          >
             <button
               type="button"
               onClick={() => setLightboxImage(null)}
               aria-label="Cerrar vista previa de imagen"
-              className="absolute -top-3 -right-3 p-1.5 bg-[#8A1620] border border-[#C8A253] text-[#F7EFE0] cursor-pointer"
+              className="absolute -top-3.5 -right-3.5 p-2 bg-[#8A1620] border border-[#C8A253] text-[#F7EFE0] cursor-pointer"
             >
               <X className="w-4 h-4" />
             </button>
-            <img
-              src={lightboxImage.url}
-              alt={lightboxImage.name}
-              referrerPolicy="no-referrer"
-              className="max-h-[78vh] max-w-full object-contain"
-            />
+            {lightboxBroken ? (
+              <div className="w-72 h-48 flex flex-col items-center justify-center gap-2 text-[#A99F8C] p-6 text-center">
+                <ImageIcon className="w-7 h-7 text-[#C8A253]" />
+                <span className="text-xs font-mono">No se pudo cargar la imagen externa.</span>
+              </div>
+            ) : (
+              <img
+                src={lightboxImage.url}
+                alt={lightboxImage.name}
+                referrerPolicy="no-referrer"
+                onError={() => setLightboxBroken(true)}
+                className="max-h-[78vh] max-w-full object-contain"
+              />
+            )}
           </div>
         </div>
       )}
