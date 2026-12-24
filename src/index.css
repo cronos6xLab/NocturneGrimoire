@@ -1,0 +1,232 @@
+@import "tailwindcss";
+
+@theme {
+  --font-display: "Cinzel", Georgia, "Times New Roman", serif;
+  --font-serif: "Cormorant Garamond", Georgia, serif;
+  --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, monospace;
+
+  --color-abyss: #07090F;
+  --color-obsidian: #0D111B;
+  --color-cathedral: #131926;
+  --color-slate-stone: #1A2233;
+  --color-vellum: #E5D6B8;
+  --color-vellum-deep: #CBB792;
+  --color-ink: #1F150E;
+  --color-bone: #EDE3CE;
+  --color-ash: #A99F8C;
+  --color-gold: #C8A253;
+  --color-gold-bright: #E6C67A;
+  --color-gold-dark: #6E5321;
+  --color-crimson: #9E1B24;
+  --color-crimson-bright: #C82333;
+  --color-crimson-deep: #4A0B11;
+  --color-azure: #3B82C4;
+  --color-azure-bright: #67B8F7;
+  --color-azure-deep: #122847;
+}
+
+@layer base {
+  html {
+    background-color: #07090F;
+    color: #EDE3CE;
+    font-family: var(--font-serif);
+    scroll-behavior: smooth;
+  }
+
+  body {
+    margin: 0;
+    min-height: 100vh;
+    background-color: #07090F;
+    background-image:
+      radial-gradient(ellipse 75% 45% at 50% -10%, rgba(158, 27, 36, 0.24) 0%, rgba(18, 40, 71, 0.14) 48%, transparent 78%),
+      radial-gradient(ellipse 60% 45% at 85% 95%, rgba(43, 108, 176, 0.16) 0%, transparent 70%),
+      radial-gradient(ellipse 55% 45% at 15% 88%, rgba(110, 83, 33, 0.1) 0%, transparent 65%);
+    overflow-x: hidden;
+  }
+
+  h1, h2, h3, .font-gothic {
+    font-family: var(--font-display);
+    text-wrap: balance;
+  }
+
+  /* Prevent iOS Safari auto-zoom when focusing text boxes, selects, or date inputs */
+  input,
+  textarea,
+  select {
+    font-size: 16px !important;
+    touch-action: manipulation;
+  }
+
+  button,
+  a {
+    touch-action: manipulation;
+  }
+}
+
+/* Castlevania stone & dark parchment panel surfaces */
+.gothic-stone-panel {
+  background-color: #101521;
+  background-image:
+    radial-gradient(rgba(230, 198, 122, 0.03) 1px, transparent 0),
+    linear-gradient(180deg, rgba(24, 31, 46, 0.92) 0%, rgba(11, 14, 23, 0.98) 100%);
+  background-size: 18px 18px, 100% 100%;
+  box-shadow:
+    inset 0 1px 0 rgba(230, 198, 122, 0.14),
+    inset 0 0 28px rgba(0, 0, 0, 0.72),
+    0 14px 36px rgba(0, 0, 0, 0.75);
+}
+
+/* Order of Ecclesia charcoal speckled HUD texture */
+.ecclesia-hud-slate {
+  background-color: #181D29;
+  background-image:
+    radial-gradient(rgba(255, 255, 255, 0.045) 1px, transparent 0),
+    radial-gradient(rgba(0, 0, 0, 0.35) 1px, transparent 0),
+    linear-gradient(180deg, #1E2534 0%, #11151F 100%);
+  background-size: 10px 10px, 14px 14px, 100% 100%;
+  background-position: 0 0, 5px 5px, 0 0;
+  box-shadow:
+    inset 0 1px 0 rgba(200, 162, 83, 0.2),
+    inset 0 -1px 0 rgba(0, 0, 0, 0.8),
+    inset 0 0 18px rgba(0, 0, 0, 0.65);
+}
+
+/* Aged vellum parchment surface for task dossiers & modals */
+.aged-parchment {
+  background-color: #DFCEA9;
+  background-image:
+    radial-gradient(ellipse at 18% 12%, rgba(255, 248, 228, 0.55) 0%, transparent 55%),
+    radial-gradient(ellipse at 85% 88%, rgba(118, 82, 42, 0.28) 0%, transparent 58%),
+    radial-gradient(rgba(92, 62, 30, 0.08) 1px, transparent 0),
+    linear-gradient(160deg, #E7D8B7 0%, #D7C39B 55%, #C6AE82 100%);
+  background-size: 100% 100%, 100% 100%, 16px 16px, 100% 100%;
+  color: #23170F;
+  box-shadow:
+    inset 0 0 36px rgba(84, 52, 22, 0.35),
+    inset 0 1px 0 rgba(255, 248, 226, 0.6),
+    0 18px 42px rgba(0, 0, 0, 0.8);
+}
+
+/* Dark blood-stained gothic grimoire card */
+.grimoire-row {
+  background: linear-gradient(90deg, rgba(20, 25, 38, 0.92) 0%, rgba(14, 18, 28, 0.96) 100%);
+  transition: transform 180ms cubic-bezier(0.16, 1, 0.3, 1), border-color 180ms ease, background-color 180ms ease;
+}
+
+.grimoire-row:hover {
+  transform: translateX(3px);
+  border-color: rgba(200, 162, 83, 0.5);
+  background: linear-gradient(90deg, rgba(31, 24, 32, 0.95) 0%, rgba(17, 22, 34, 0.98) 100%);
+}
+
+.grimoire-row-selected {
+  border-color: rgba(230, 198, 122, 0.78);
+  background: linear-gradient(90deg, rgba(74, 11, 17, 0.42) 0%, rgba(20, 26, 40, 0.96) 55%, rgba(16, 22, 34, 0.98) 100%);
+  box-shadow: inset 0 0 20px rgba(158, 27, 36, 0.22);
+}
+
+/* Subtle custom gothic scrollbar */
+::-webkit-scrollbar {
+  width: 8px;
+  height: 8px;
+}
+
+::-webkit-scrollbar-track {
+  background: #0A0D15;
+}
+
+::-webkit-scrollbar-thumb {
+  background: #2C3447;
+  border: 1px solid #4A3A1E;
+}
+
+::-webkit-scrollbar-thumb:hover {
+  background: #6E5321;
+}
+
+/* Compositor-only gothic animations */
+@keyframes candleFlicker {
+  0%, 100% {
+    opacity: 0.78;
+    transform: scale(1);
+  }
+  25% {
+    opacity: 0.95;
+    transform: scale(1.04);
+  }
+  50% {
+    opacity: 0.72;
+    transform: scale(0.97);
+  }
+  75% {
+    opacity: 0.9;
+    transform: scale(1.02);
+  }
+}
+
+@keyframes bloodDripPulse {
+  0%, 100% {
+    transform: translateY(0);
+    opacity: 0.85;
+  }
+  50% {
+    transform: translateY(3px);
+    opacity: 1;
+  }
+}
+
+@keyframes spectralDrift {
+  0% {
+    transform: translate3d(0, 0, 0) rotate(0deg);
+    opacity: 0;
+  }
+  15% {
+    opacity: 0.45;
+  }
+  85% {
+    opacity: 0.35;
+  }
+  100% {
+    transform: translate3d(28px, -110px, 0) rotate(16deg);
+    opacity: 0;
+  }
+}
+
+@keyframes parchmentUnfurl {
+  from {
+    opacity: 0;
+    transform: translateY(10px) scale(0.985);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+.animate-candle {
+  animation: candleFlicker 3.6s ease-in-out infinite;
+}
+
+.animate-blood-drip {
+  animation: bloodDripPulse 4.2s ease-in-out infinite;
+}
+
+.animate-ash-drift {
+  animation: spectralDrift 9s linear infinite;
+}
+
+.animate-unfurl {
+  animation: parchmentUnfurl 220ms cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .animate-candle,
+  .animate-blood-drip,
+  .animate-ash-drift,
+  .animate-unfurl {
+    animation: none !important;
+  }
+  .grimoire-row:hover {
+    transform: none;
+  }
+}

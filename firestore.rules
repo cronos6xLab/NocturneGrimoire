@@ -1,0 +1,336 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Global default-deny safety net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // Core Security Primitives
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerifiedUser() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isVerifiedOwner(userId) {
+      return isVerifiedUser() && request.auth.uid == userId;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function userProfileExists(userId) {
+      return exists(/databases/$(database)/documents/users/$(userId));
+    }
+
+    // Pillar 5: Total Array Guarding helpers for Task links & images
+    function isValidLinksList(links) {
+      return links is list
+        && links.size() <= 10
+        && (
+          links.size() == 0
+          || (
+            links[0] is map
+            && links[0].keys().hasOnly(['id', 'title', 'url'])
+            && links[0].id is string && links[0].id.size() <= 64
+            && links[0].title is string && links[0].title.size() <= 80
+            && links[0].url is string && links[0].url.size() <= 500
+            && links[0].url.matches('^https?://.*')
+          )
+        );
+    }
+
+    function isValidImagesList(images) {
+      return images is list
+        && images.size() <= 4
+        && (
+          images.size() == 0
+          || (
+            images[0] is map
+            && images[0].keys().hasOnly(['id', 'name', 'url'])
+            && images[0].id is string && images[0].id.size() <= 64
+            && images[0].name is string && images[0].name.size() <= 80
+            && images[0].url is string && images[0].url.size() <= 90000
+          )
+        );
+    }
+
+    // Validation Blueprint: UserProfile
+    function isValidUserProfile(data, userId) {
+      return data.ownerId is string
+        && data.ownerId == request.auth.uid
+        && data.ownerId == userId
+        && isValidId(data.ownerId)
+        && data.displayName is string
+        && data.displayName.size() >= 1
+        && data.displayName.size() <= 80
+        && data.xp is number
+        && data.xp >= 0
+        && data.xp <= 10000000
+        && data.level is number
+        && data.level >= 1
+        && data.level <= 99
+        && data.telegramChatId is string
+        && data.telegramChatId.size() <= 32
+        && data.telegramChatId.matches('^(-?[0-9]{5,20})?$')
+        && data.reminderMinutesBefore is number
+        && data.reminderMinutesBefore >= 5
+        && data.reminderMinutesBefore <= 10080
+        && data.autoNotifyEnabled is bool
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    // Validation Blueprint: TaskCategory
+    function isValidCategory(data, userId) {
+      return data.ownerId is string
+        && data.ownerId == request.auth.uid
+        && data.ownerId == userId
+        && isValidId(data.ownerId)
+        && data.name is string
+        && data.name.size() >= 1
+        && data.name.size() <= 48
+        && data.description is string
+        && data.description.size() <= 200
+        && data.sigil is string
+        && data.sigil in ['crest', 'grimoire', 'chalice', 'blade', 'lantern', 'crown', 'raven', 'hourglass']
+        && data.color is string
+        && data.color.size() == 7
+        && data.color.matches('^#[0-9a-fA-F]{6}$')
+        && data.wingCode is string
+        && data.wingCode.size() >= 1
+        && data.wingCode.size() <= 24
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    // Validation Blueprint: TaskItem
+    function isValidTask(data, userId) {
+      return data.ownerId is string
+        && data.ownerId == request.auth.uid
+        && data.ownerId == userId
+        && isValidId(data.ownerId)
+        && data.entryNumber is number
+        && data.entryNumber >= 1
+        && data.entryNumber <= 999999
+        && data.title is string
+        && data.title.size() >= 1
+        && data.title.size() <= 120
+        && data.notes is string
+        && data.notes.size() <= 1000
+        && data.categoryId is string
+        && isValidId(data.categoryId)
+        && data.priority is string
+        && data.priority in ['baja', 'media', 'alta', 'critica']
+        && data.status is string
+        && data.status in ['pendiente', 'completada']
+        && data.dueAt is string
+        && data.dueAt.size() <= 40
+        && data.reminderEnabled is bool
+        && data.notified is bool
+        && data.xpReward is number
+        && data.xpReward >= 0
+        && data.xpReward <= 1000
+        && isValidLinksList(data.links)
+        && isValidImagesList(data.images)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    // Validation Blueprint: NotificationLog
+    function isValidNotificationLog(data, userId) {
+      return data.ownerId is string
+        && data.ownerId == request.auth.uid
+        && data.ownerId == userId
+        && isValidId(data.ownerId)
+        && data.taskId is string
+        && data.taskId.size() <= 128
+        && data.taskId.matches('^[a-zA-Z0-9_\\-]*$')
+        && data.taskTitle is string
+        && data.taskTitle.size() >= 1
+        && data.taskTitle.size() <= 120
+        && data.chatId is string
+        && data.chatId.size() >= 1
+        && data.chatId.size() <= 32
+        && data.chatId.matches('^-?[0-9]{5,20}$')
+        && data.deliveryStatus is string
+        && data.deliveryStatus in ['enviada', 'error']
+        && data.detail is string
+        && data.detail.size() <= 240
+        && data.createdAt is timestamp;
+    }
+
+    // User Profile & Preferences (Strict PII Isolation)
+    match /users/{userId} {
+      allow get: if isVerifiedOwner(userId) && isValidId(userId);
+      allow list: if false;
+
+      allow create: if isVerifiedOwner(userId)
+        && isValidId(userId)
+        && incoming().keys().hasAll([
+          'ownerId', 'displayName', 'xp', 'level', 'telegramChatId',
+          'reminderMinutesBefore', 'autoNotifyEnabled', 'createdAt', 'updatedAt'
+        ])
+        && incoming().keys().hasOnly([
+          'ownerId', 'displayName', 'xp', 'level', 'telegramChatId',
+          'reminderMinutesBefore', 'autoNotifyEnabled', 'createdAt', 'updatedAt'
+        ])
+        && isValidUserProfile(incoming(), userId)
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+
+      allow update: if isVerifiedOwner(userId)
+        && isValidId(userId)
+        && isValidUserProfile(incoming(), userId)
+        && incoming().ownerId == existing().ownerId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          // Action: Update Telegram preferences
+          incoming().diff(existing()).affectedKeys().hasOnly([
+            'telegramChatId', 'reminderMinutesBefore', 'autoNotifyEnabled', 'updatedAt'
+          ])
+          ||
+          // Action: Update XP & Level progression
+          incoming().diff(existing()).affectedKeys().hasOnly([
+            'xp', 'level', 'updatedAt'
+          ])
+          ||
+          // Action: Update display name
+          incoming().diff(existing()).affectedKeys().hasOnly([
+            'displayName', 'updatedAt'
+          ])
+        );
+
+      allow delete: if isVerifiedOwner(userId) && isValidId(userId);
+
+      // Subcollection: Task Categories
+      match /categories/{categoryId} {
+        allow get: if isVerifiedOwner(userId) && isValidId(userId) && isValidId(categoryId);
+        allow list: if isVerifiedOwner(userId) && resource.data.ownerId == request.auth.uid;
+
+        allow create: if isVerifiedOwner(userId)
+          && isValidId(userId)
+          && isValidId(categoryId)
+          && incoming().keys().hasAll([
+            'ownerId', 'name', 'description', 'sigil', 'color', 'wingCode', 'createdAt', 'updatedAt'
+          ])
+          && incoming().keys().hasOnly([
+            'ownerId', 'name', 'description', 'sigil', 'color', 'wingCode', 'createdAt', 'updatedAt'
+          ])
+          && isValidCategory(incoming(), userId)
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time
+          && userProfileExists(userId);
+
+        allow update: if isVerifiedOwner(userId)
+          && isValidId(userId)
+          && isValidId(categoryId)
+          && isValidCategory(incoming(), userId)
+          && incoming().ownerId == existing().ownerId
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && incoming().diff(existing()).affectedKeys().hasOnly([
+            'name', 'description', 'sigil', 'color', 'wingCode', 'updatedAt'
+          ])
+          && userProfileExists(userId);
+
+        allow delete: if isVerifiedOwner(userId)
+          && isValidId(userId)
+          && isValidId(categoryId)
+          && userProfileExists(userId);
+      }
+
+      // Subcollection: Tasks
+      match /tasks/{taskId} {
+        allow get: if isVerifiedOwner(userId) && isValidId(userId) && isValidId(taskId);
+        allow list: if isVerifiedOwner(userId) && resource.data.ownerId == request.auth.uid;
+
+        allow create: if isVerifiedOwner(userId)
+          && isValidId(userId)
+          && isValidId(taskId)
+          && incoming().keys().hasAll([
+            'ownerId', 'entryNumber', 'title', 'notes', 'categoryId', 'priority',
+            'status', 'dueAt', 'reminderEnabled', 'notified', 'xpReward', 'links', 'images', 'createdAt', 'updatedAt'
+          ])
+          && incoming().keys().hasOnly([
+            'ownerId', 'entryNumber', 'title', 'notes', 'categoryId', 'priority',
+            'status', 'dueAt', 'reminderEnabled', 'notified', 'xpReward', 'links', 'images', 'createdAt', 'updatedAt'
+          ])
+          && isValidTask(incoming(), userId)
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time
+          && userProfileExists(userId);
+
+        allow update: if isVerifiedOwner(userId)
+          && isValidId(userId)
+          && isValidId(taskId)
+          && isValidTask(incoming(), userId)
+          && incoming().ownerId == existing().ownerId
+          && incoming().entryNumber == existing().entryNumber
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && (
+            // Action: Edit task details including links & images
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'title', 'notes', 'categoryId', 'priority', 'dueAt', 'reminderEnabled', 'xpReward', 'links', 'images', 'updatedAt'
+            ])
+            ||
+            // Action: Toggle completion status
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'status', 'updatedAt'
+            ])
+            ||
+            // Action: Mark Telegram notification delivered
+            (incoming().notified == true && incoming().diff(existing()).affectedKeys().hasOnly([
+              'notified', 'updatedAt'
+            ]))
+          )
+          && userProfileExists(userId);
+
+        allow delete: if isVerifiedOwner(userId)
+          && isValidId(userId)
+          && isValidId(taskId)
+          && userProfileExists(userId);
+      }
+
+      // Subcollection: Telegram Notification Audit Logs (Append-Only)
+      match /notifications/{notificationId} {
+        allow get: if isVerifiedOwner(userId) && isValidId(userId) && isValidId(notificationId);
+        allow list: if isVerifiedOwner(userId) && resource.data.ownerId == request.auth.uid;
+
+        allow create: if isVerifiedOwner(userId)
+          && isValidId(userId)
+          && isValidId(notificationId)
+          && incoming().keys().hasAll([
+            'ownerId', 'taskId', 'taskTitle', 'chatId', 'deliveryStatus', 'detail', 'createdAt'
+          ])
+          && incoming().keys().hasOnly([
+            'ownerId', 'taskId', 'taskTitle', 'chatId', 'deliveryStatus', 'detail', 'createdAt'
+          ])
+          && isValidNotificationLog(incoming(), userId)
+          && incoming().createdAt == request.time
+          && userProfileExists(userId);
+
+        allow update: if false;
+        allow delete: if isVerifiedOwner(userId)
+          && isValidId(userId)
+          && isValidId(notificationId)
+          && userProfileExists(userId);
+      }
+    }
+  }
+}

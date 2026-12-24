@@ -1,0 +1,273 @@
+{
+  "entities": {
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "User RPG HUD progression and Telegram notification preferences.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "displayName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80
+        },
+        "xp": {
+          "type": "number"
+        },
+        "level": {
+          "type": "number"
+        },
+        "telegramChatId": {
+          "type": "string",
+          "maxLength": 32,
+          "pattern": "^(-?[0-9]{5,20})?$"
+        },
+        "reminderMinutesBefore": {
+          "type": "number"
+        },
+        "autoNotifyEnabled": {
+          "type": "boolean"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "ownerId",
+        "displayName",
+        "xp",
+        "level",
+        "telegramChatId",
+        "reminderMinutesBefore",
+        "autoNotifyEnabled",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "TaskCategory": {
+      "title": "TaskCategory",
+      "description": "Custom heraldic task category representing a wing of the castle.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "name": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 48
+        },
+        "description": {
+          "type": "string",
+          "maxLength": 200
+        },
+        "sigil": {
+          "type": "string",
+          "enum": ["crest", "grimoire", "chalice", "blade", "lantern", "crown", "raven", "hourglass"]
+        },
+        "color": {
+          "type": "string",
+          "maxLength": 16,
+          "pattern": "^#[0-9a-fA-F]{6}$"
+        },
+        "wingCode": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 24
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "ownerId",
+        "name",
+        "description",
+        "sigil",
+        "color",
+        "wingCode",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "TaskItem": {
+      "title": "TaskItem",
+      "description": "A user task or reminder inscribed in the Nocturne Grimoire.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "entryNumber": {
+          "type": "number"
+        },
+        "title": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "notes": {
+          "type": "string",
+          "maxLength": 1000
+        },
+        "categoryId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "priority": {
+          "type": "string",
+          "enum": ["baja", "media", "alta", "critica"]
+        },
+        "status": {
+          "type": "string",
+          "enum": ["pendiente", "completada"]
+        },
+        "dueAt": {
+          "type": "string",
+          "maxLength": 40
+        },
+        "reminderEnabled": {
+          "type": "boolean"
+        },
+        "notified": {
+          "type": "boolean"
+        },
+        "xpReward": {
+          "type": "number"
+        },
+        "links": {
+          "type": "array",
+          "description": "Up to 10 saved web links attached to the task."
+        },
+        "images": {
+          "type": "array",
+          "description": "Up to 4 saved image URLs or compressed thumbnails attached to the task."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "ownerId",
+        "entryNumber",
+        "title",
+        "notes",
+        "categoryId",
+        "priority",
+        "status",
+        "dueAt",
+        "reminderEnabled",
+        "notified",
+        "xpReward",
+        "links",
+        "images",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "NotificationLog": {
+      "title": "NotificationLog",
+      "description": "Audit log of Telegram bot notifications dispatched for tasks.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "taskId": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]*$"
+        },
+        "taskTitle": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "chatId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 32,
+          "pattern": "^-?[0-9]{5,20}$"
+        },
+        "deliveryStatus": {
+          "type": "string",
+          "enum": ["enviada", "error"]
+        },
+        "detail": {
+          "type": "string",
+          "maxLength": 240
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "ownerId",
+        "taskId",
+        "taskTitle",
+        "chatId",
+        "deliveryStatus",
+        "detail",
+        "createdAt"
+      ]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": {
+        "$ref": "#/entities/UserProfile"
+      },
+      "description": "Private user profile, HUD RPG stats, and Telegram notification preferences."
+    },
+    "/users/{userId}/categories/{categoryId}": {
+      "schema": {
+        "$ref": "#/entities/TaskCategory"
+      },
+      "description": "User-defined heraldic task categories mapped to wings of the castle."
+    },
+    "/users/{userId}/tasks/{taskId}": {
+      "schema": {
+        "$ref": "#/entities/TaskItem"
+      },
+      "description": "User tasks and scheduled reminders."
+    },
+    "/users/{userId}/notifications/{notificationId}": {
+      "schema": {
+        "$ref": "#/entities/NotificationLog"
+      },
+      "description": "History of Telegram bot alerts sent for the user's tasks."
+    }
+  }
+}
