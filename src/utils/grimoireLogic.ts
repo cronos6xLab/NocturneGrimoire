@@ -12,7 +12,7 @@ export const BLUEPRINT_LIMITS = {
   ID_PATTERN: /^[a-zA-Z0-9_-]+$/,
   COLOR_PATTERN: /^#[0-9a-fA-F]{6}$/,
   CHAT_ID_PATTERN: /^-?[0-9]{5,20}$/,
-  TELEGRAM_TOKEN_PATTERN: /^\d{6,15}:[A-Za-z0-9_-]{20,64}$/,
+  TELEGRAM_TOKEN_PATTERN: /^\d{5,16}:[A-Za-z0-9_-]{20,80}$/,
   TASK_TITLE_MAX: 120,
   TASK_NOTES_MAX: 1000,
   CATEGORY_NAME_MAX: 48,

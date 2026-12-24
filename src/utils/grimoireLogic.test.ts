@@ -17,6 +17,7 @@ import {
   validateTelegramBotToken,
   validateTelegramChatId,
 } from './grimoireLogic';
+import { parseApiResponse } from './telegramApi';
 import type { TaskCategory, TaskItem } from '../types/grimoire';
 
 const NOW = Date.parse('2026-12-24T12:00:00.000Z');
@@ -185,3 +186,83 @@ test('formatTelegramTaskReminder includes saved links when present', () => {
   assert.match(msg, /Enlaces guardados:/);
   assert.match(msg, /https:\/\/example\.com\/kpi/);
 });
+
+function mockResponse(opts: {
+  ok: boolean;
+  status: number;
+  body: string;
+  contentType?: string;
+  redirected?: boolean;
+}) {
+  return {
+    ok: opts.ok,
+    status: opts.status,
+    redirected: opts.redirected ?? false,
+    headers: {
+      get: (name: string) => (name.toLowerCase() === 'content-type' ? (opts.contentType ?? '') : null),
+    },
+    text: async () => opts.body,
+  };
+}
+
+test('parseApiResponse safely handles HTML, auth redirects, 503, and JSON errors without SyntaxError', async () => {
+  const htmlRes = await parseApiResponse(
+    mockResponse({
+      ok: true,
+      status: 200,
+      contentType: 'text/html; charset=utf-8',
+      body: '<!doctype html><html><body>SPA</body></html>',
+    })
+  );
+  assert.equal(htmlRes.ok, false);
+  assert.equal(htmlRes.kind, 'non_json');
+  assert.doesNotMatch(htmlRes.error || '', /expected pattern/i);
+
+  const authRes = await parseApiResponse(
+    mockResponse({
+      ok: true,
+      status: 200,
+      redirected: true,
+      contentType: 'text/html',
+      body: '<html>Sign in</html>',
+    })
+  );
+  assert.equal(authRes.ok, false);
+  assert.equal(authRes.kind, 'auth_redirect');
+  assert.match(authRes.error || '', /sesión/i);
+
+  const restartRes = await parseApiResponse(
+    mockResponse({
+      ok: false,
+      status: 503,
+      contentType: 'text/html',
+      body: '<html>503 Service Unavailable</html>',
+    })
+  );
+  assert.equal(restartRes.ok, false);
+  assert.equal(restartRes.kind, 'server_unavailable');
+
+  const apiErr = await parseApiResponse(
+    mockResponse({
+      ok: false,
+      status: 400,
+      contentType: 'application/json',
+      body: JSON.stringify({ ok: false, error: 'Chat ID inválido.' }),
+    })
+  );
+  assert.equal(apiErr.ok, false);
+  assert.equal(apiErr.kind, 'api_error');
+  assert.equal(apiErr.error, 'Chat ID inválido.');
+
+  const apiOk = await parseApiResponse<{ ok: boolean; botUsername: string }>(
+    mockResponse({
+      ok: true,
+      status: 200,
+      contentType: 'application/json',
+      body: JSON.stringify({ ok: true, botUsername: 'NocturneGrimbot' }),
+    })
+  );
+  assert.equal(apiOk.ok, true);
+  assert.equal(apiOk.data?.botUsername, 'NocturneGrimbot');
+});
+

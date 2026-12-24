@@ -10,11 +10,13 @@ import {
   validateTelegramBotToken,
   validateTelegramChatId,
 } from '../utils/grimoireLogic';
+import { telegramApiFetch } from '../utils/telegramApi';
 import { GothicCornerFiligree } from './GothicArt';
 
 interface TelegramViewProps {
   profile: UserProfile;
   serverStatus: TelegramServerStatus;
+  statusError?: string | null;
   logs: NotificationLog[];
   pendingCount: number;
   onRefreshStatus: () => Promise<void>;
@@ -38,6 +40,7 @@ type TelegramSection = 'conexion' | 'destinatario' | 'historial';
 export function TelegramView({
   profile,
   serverStatus,
+  statusError,
   logs,
   pendingCount,
   onRefreshStatus,
@@ -79,24 +82,22 @@ export function TelegramView({
     setBusyAction('link-token');
     setTokenFeedback(null);
     try {
-      const res = await fetch('/api/telegram/session-bot', {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          'X-Requested-With': 'NocturneGrimoire',
-        },
-        body: JSON.stringify({ botToken: sessionToken.trim() }),
-      });
-      const data = (await res.json()) as {
+      const result = await telegramApiFetch<{
         ok?: boolean;
         botUsername?: string;
         botFirstName?: string;
         error?: string;
-      };
-      if (!res.ok || !data.ok) {
+      }>('/api/telegram/session-bot', {
+        method: 'POST',
+        body: { botToken: sessionToken.trim() },
+      });
+      if (!result.ok || !result.data?.ok) {
         setTokenFeedback({
           type: 'err',
-          text: data.error || 'No se pudo verificar el token con Telegram.',
+          text:
+            result.error ||
+            result.data?.error ||
+            'No se pudo verificar el token con Telegram.',
         });
         return;
       }
@@ -104,10 +105,8 @@ export function TelegramView({
       await onRefreshStatus();
       setTokenFeedback({
         type: 'ok',
-        text: `Bot vinculado en el servidor: @${data.botUsername || data.botFirstName || 'TelegramBot'}.`,
+        text: `Bot vinculado en el servidor: @${result.data.botUsername || result.data.botFirstName || 'TelegramBot'}.`,
       });
-    } catch {
-      setTokenFeedback({ type: 'err', text: 'Error de red al conectar con el servidor.' });
     } finally {
       setBusyAction(null);
     }
@@ -116,10 +115,17 @@ export function TelegramView({
   async function handleUnlinkSessionBot() {
     setBusyAction('unlink-token');
     try {
-      await fetch('/api/telegram/session-bot', {
-        method: 'DELETE',
-        headers: { 'X-Requested-With': 'NocturneGrimoire' },
-      });
+      const result = await telegramApiFetch<{ ok?: boolean; error?: string }>(
+        '/api/telegram/session-bot',
+        { method: 'DELETE' }
+      );
+      if (!result.ok) {
+        setTokenFeedback({
+          type: 'err',
+          text: result.error || 'No se pudo desconectar el token de sesión.',
+        });
+        return;
+      }
       await onRefreshStatus();
       setTokenFeedback({ type: 'ok', text: 'Token de sesión desconectado del servidor.' });
     } finally {
@@ -131,19 +137,22 @@ export function TelegramView({
     setBusyAction('detect-chat');
     setChatFeedback(null);
     try {
-      const res = await fetch('/api/telegram/detect-chat', {
-        method: 'POST',
-        headers: { 'X-Requested-With': 'NocturneGrimoire' },
-      });
-      const data = (await res.json()) as { ok?: boolean; chats?: DetectedChat[]; error?: string };
-      if (!res.ok || !data.ok) {
+      const result = await telegramApiFetch<{
+        ok?: boolean;
+        chats?: DetectedChat[];
+        error?: string;
+      }>('/api/telegram/detect-chat', { method: 'POST' });
+      if (!result.ok || !result.data?.ok) {
         setChatFeedback({
           type: 'err',
-          text: data.error || 'No se pudieron detectar chats recientes.',
+          text:
+            result.error ||
+            result.data?.error ||
+            'No se pudieron detectar chats recientes.',
         });
         return;
       }
-      const found = data.chats ?? [];
+      const found = result.data.chats ?? [];
       setDetectedChats(found);
       if (found.length === 0) {
         setChatFeedback({
@@ -157,8 +166,6 @@ export function TelegramView({
           text: `Se detectó el chat "${found[0].label}" (${found[0].chatId}). Guarda los cambios para aplicarlo.`,
         });
       }
-    } catch {
-      setChatFeedback({ type: 'err', text: 'Error al consultar chats recientes.' });
     } finally {
       setBusyAction(null);
     }
@@ -363,6 +370,31 @@ export function TelegramView({
             )}
           </div>
 
+          {statusError && (
+            <div
+              role="alert"
+              className="p-3.5 bg-[#3A1118] border border-[#9E1B24] text-[#F8C6CB] text-xs font-mono space-y-2.5"
+            >
+              <p>{statusError}</p>
+              <div className="flex flex-wrap gap-2">
+                <button
+                  type="button"
+                  onClick={() => void onRefreshStatus()}
+                  className="px-3 py-1.5 border border-[#C8A253]/70 bg-[#5C1219] hover:bg-[#7A1821] text-[#F7EFE0] cursor-pointer"
+                >
+                  Reintentar conexión
+                </button>
+                <button
+                  type="button"
+                  onClick={() => window.location.reload()}
+                  className="px-3 py-1.5 border border-[#F8C6CB]/45 bg-transparent hover:bg-[#4D151D] text-[#F8C6CB] cursor-pointer"
+                >
+                  Recargar página
+                </button>
+              </div>
+            </div>
+          )}
+
           {/* Step-by-step instructions */}
           <ol className="space-y-2 text-sm text-[#C7BDA9] list-decimal list-inside">
             <li>
@@ -377,62 +409,70 @@ export function TelegramView({
             </li>
           </ol>
 
-          {/* Session token linker (stored strictly in server RAM, never in browser or Firestore) */}
-          <form onSubmit={handleLinkSessionBot} className="pt-3 border-t border-[#3B82C4]/25 space-y-3">
-            <label
-              htmlFor="telegram-session-token"
-              className="block font-gothic text-xs font-bold uppercase tracking-wider text-[#D8ECFF]"
-            >
-              Vincular token en sesión del servidor
-            </label>
-            <div className="flex flex-col sm:flex-row gap-2">
-              <input
-                id="telegram-session-token"
-                type="password"
-                autoComplete="off"
-                value={sessionToken}
-                onChange={(e) => setSessionToken(e.target.value)}
-                placeholder="123456789:AAHdqTcvCH1vGWJxf..."
-                className="flex-1 px-3 py-2 bg-[#090D16] border border-[#3B82C4]/50 text-[#EDE3CE] placeholder:text-[#68738A] font-mono text-base focus:outline-none focus:border-[#67B8F7]"
-              />
-              <button
-                type="submit"
-                disabled={busyAction === 'link-token'}
-                className="inline-flex items-center justify-center gap-1.5 px-4 py-2 text-xs font-mono font-semibold border border-[#67B8F7]/70 bg-[#122847] hover:bg-[#1B3B66] text-[#D8ECFF] disabled:opacity-60 cursor-pointer whitespace-nowrap"
-              >
-                <KeyRound className="w-3.5 h-3.5" />
-                {busyAction === 'link-token' ? 'Validando...' : 'Conectar bot'}
-              </button>
-            </div>
-            <p className="text-xs text-[#8E8677]">
-              El token se valida y mantiene únicamente en memoria del servidor; nunca se guarda en el navegador ni en la base de datos.
-            </p>
-
-            {serverStatus.source === 'session' && (
-              <button
-                type="button"
-                onClick={() => void handleUnlinkSessionBot()}
-                disabled={busyAction === 'unlink-token'}
-                className="inline-flex items-center gap-1.5 text-xs font-mono text-[#F4B6BC] hover:underline cursor-pointer"
-              >
-                <Unlink className="w-3.5 h-3.5" />
-                Desconectar token de sesión
-              </button>
-            )}
-
-            {tokenFeedback && (
-              <p
-                role="status"
-                className={`p-2.5 text-xs font-mono border ${
-                  tokenFeedback.type === 'ok'
-                    ? 'bg-[#102A3A] border-[#3B82C4] text-[#CBE7FF]'
-                    : 'bg-[#3A1118] border-[#9E1B24] text-[#F8C6CB]'
-                }`}
-              >
-                {tokenFeedback.text}
+          {/* Session token linker (hidden when server already uses permanent Secrets token) */}
+          {serverStatus.configured && serverStatus.source === 'env' ? (
+            <div className="pt-3 border-t border-[#3B82C4]/25">
+              <p className="p-3 bg-[#102A3A] border border-[#3B82C4]/60 text-xs font-mono text-[#CBE7FF]">
+                El bot @{serverStatus.botUsername || serverStatus.botFirstName} ya está conectado de forma permanente mediante Secrets del servidor. No necesitas volver a pegar el token aquí.
               </p>
-            )}
-          </form>
+            </div>
+          ) : (
+            <form onSubmit={handleLinkSessionBot} className="pt-3 border-t border-[#3B82C4]/25 space-y-3">
+              <label
+                htmlFor="telegram-session-token"
+                className="block font-gothic text-xs font-bold uppercase tracking-wider text-[#D8ECFF]"
+              >
+                Vincular token en sesión del servidor
+              </label>
+              <div className="flex flex-col sm:flex-row gap-2">
+                <input
+                  id="telegram-session-token"
+                  type="password"
+                  autoComplete="off"
+                  value={sessionToken}
+                  onChange={(e) => setSessionToken(e.target.value)}
+                  placeholder="123456789:AAHdqTcvCH1vGWJxf..."
+                  className="flex-1 px-3 py-2 bg-[#090D16] border border-[#3B82C4]/50 text-[#EDE3CE] placeholder:text-[#68738A] font-mono text-base focus:outline-none focus:border-[#67B8F7]"
+                />
+                <button
+                  type="submit"
+                  disabled={busyAction === 'link-token'}
+                  className="inline-flex items-center justify-center gap-1.5 px-4 py-2 text-xs font-mono font-semibold border border-[#67B8F7]/70 bg-[#122847] hover:bg-[#1B3B66] text-[#D8ECFF] disabled:opacity-60 cursor-pointer whitespace-nowrap"
+                >
+                  <KeyRound className="w-3.5 h-3.5" />
+                  {busyAction === 'link-token' ? 'Validando...' : 'Conectar bot'}
+                </button>
+              </div>
+              <p className="text-xs text-[#8E8677]">
+                El token se valida y mantiene únicamente en memoria del servidor; nunca se guarda en el navegador ni en la base de datos.
+              </p>
+
+              {serverStatus.source === 'session' && (
+                <button
+                  type="button"
+                  onClick={() => void handleUnlinkSessionBot()}
+                  disabled={busyAction === 'unlink-token'}
+                  className="inline-flex items-center gap-1.5 text-xs font-mono text-[#F4B6BC] hover:underline cursor-pointer"
+                >
+                  <Unlink className="w-3.5 h-3.5" />
+                  Desconectar token de sesión
+                </button>
+              )}
+
+              {tokenFeedback && (
+                <p
+                  role="status"
+                  className={`p-2.5 text-xs font-mono border ${
+                    tokenFeedback.type === 'ok'
+                      ? 'bg-[#102A3A] border-[#3B82C4] text-[#CBE7FF]'
+                      : 'bg-[#3A1118] border-[#9E1B24] text-[#F8C6CB]'
+                  }`}
+                >
+                  {tokenFeedback.text}
+                </p>
+              )}
+            </form>
+          )}
         </section>
       )}
 

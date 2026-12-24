@@ -1,14 +1,13 @@
 import 'dotenv/config';
-import express, { type Request, type Response } from 'express';
+import express, { type NextFunction, type Request, type Response } from 'express';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { createServer as createViteServer } from 'vite';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 
-const TELEGRAM_TOKEN_REGEX = /^\d{6,15}:[A-Za-z0-9_-]{20,64}$/;
+const TELEGRAM_TOKEN_REGEX = /^\d{5,16}:[A-Za-z0-9_-]{20,80}$/;
 const TELEGRAM_CHAT_ID_REGEX = /^-?[0-9]{5,20}$/;
 const TASK_ID_REGEX = /^[a-zA-Z0-9_-]{1,128}$/;
 
@@ -106,11 +105,20 @@ async function callTelegramApi<T>(
       body: body ? JSON.stringify(body) : undefined,
       signal: controller.signal,
     });
-    const data = (await res.json()) as { ok?: boolean; result?: T; description?: string };
+    const rawText = await res.text();
+    let data: { ok?: boolean; result?: T; description?: string } | null = null;
+    try {
+      data = rawText ? (JSON.parse(rawText) as { ok?: boolean; result?: T; description?: string }) : null;
+    } catch {
+      return {
+        ok: false,
+        description: 'Telegram devolvió una respuesta inesperada. Inténtalo de nuevo en unos segundos.',
+      };
+    }
     return {
-      ok: Boolean(data.ok),
-      result: data.result,
-      description: typeof data.description === 'string' ? data.description : undefined,
+      ok: Boolean(data?.ok),
+      result: data?.result,
+      description: typeof data?.description === 'string' ? data.description : undefined,
     };
   } catch (err) {
     const isAbort = err instanceof Error && err.name === 'AbortError';
@@ -227,7 +235,30 @@ function createRateLimiter(maxRequests: number, windowMs: number) {
   };
 }
 
-function verifyMutationOrigin(req: Request, res: Response, next: () => void) {
+function getAllowedRequestHosts(req: Request): Set<string> {
+  const allowed = new Set<string>();
+  const addHostHeader = (value?: string) => {
+    if (!value) return;
+    for (const part of value.split(',')) {
+      const cleaned = part.trim().toLowerCase();
+      if (cleaned) allowed.add(cleaned);
+    }
+  };
+  addHostHeader(req.get('x-forwarded-host'));
+  addHostHeader(req.get('host'));
+
+  const appUrl = process.env.APP_URL?.trim();
+  if (appUrl) {
+    try {
+      allowed.add(new URL(appUrl).host.toLowerCase());
+    } catch {
+      // Ignore malformed APP_URL env var
+    }
+  }
+  return allowed;
+}
+
+function verifyMutationOrigin(req: Request, res: Response, next: NextFunction) {
   // Require custom header on mutating API calls to block cross-site form/CORS CSRF
   if (req.get('x-requested-with') !== 'NocturneGrimoire') {
     res.status(403).json({
@@ -238,14 +269,11 @@ function verifyMutationOrigin(req: Request, res: Response, next: () => void) {
   }
 
   const origin = req.get('origin');
-  if (origin) {
+  if (origin && origin !== 'null') {
     try {
       const originHost = new URL(origin).host.toLowerCase();
-      const expectedHost = (req.get('x-forwarded-host') || req.get('host') || '')
-        .split(',')[0]
-        .trim()
-        .toLowerCase();
-      if (expectedHost && originHost !== expectedHost) {
+      const allowedHosts = getAllowedRequestHosts(req);
+      if (allowedHosts.size > 0 && !allowedHosts.has(originHost)) {
         res.status(403).json({
           ok: false,
           error: 'Solicitud rechazada: origen no autorizado.',
@@ -273,6 +301,10 @@ async function startServer() {
     res.setHeader('X-Content-Type-Options', 'nosniff');
     res.setHeader('Referrer-Policy', 'no-referrer');
     res.setHeader('Permissions-Policy', 'camera=(), microphone=(), geolocation=()');
+    next();
+  });
+  app.use('/api', (_req, res, next) => {
+    res.setHeader('Cache-Control', 'no-store');
     next();
   });
   app.use(express.json({ limit: '64kb' }));
@@ -589,7 +621,33 @@ async function startServer() {
     });
   });
 
+  // Ensure /api/* routes ALWAYS return JSON (never fall through to HTML or Express HTML error pages)
+  app.all('/api/*', (_req: Request, res: Response) => {
+    res.status(404).json({
+      ok: false,
+      error: 'Ruta de API no encontrada.',
+    });
+  });
+
+  app.use('/api', (err: unknown, _req: Request, res: Response, _next: NextFunction) => {
+    const status =
+      typeof err === 'object' &&
+      err !== null &&
+      'status' in err &&
+      typeof (err as { status?: unknown }).status === 'number'
+        ? (err as { status: number }).status
+        : 500;
+    const message =
+      status === 413
+        ? 'El cuerpo de la solicitud supera el límite permitido.'
+        : status === 400
+          ? 'Solicitud JSON inválida enviada al servidor.'
+          : 'Error interno en el servidor de Telegram.';
+    res.status(status).json({ ok: false, error: message });
+  });
+
   if (!isProd) {
+    const { createServer: createViteServer } = await import('vite');
     const vite = await createViteServer({
       server: { middlewareMode: true },
       appType: 'spa',

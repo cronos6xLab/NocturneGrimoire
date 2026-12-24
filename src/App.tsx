@@ -38,6 +38,7 @@ import {
   isTaskOverdue,
   PRIORITY_LABELS,
 } from './utils/grimoireLogic';
+import { telegramApiFetch } from './utils/telegramApi';
 
 const EMPTY_TELEGRAM_STATUS: TelegramServerStatus = {
   configured: false,
@@ -66,6 +67,7 @@ export default function App() {
   const { markTaskNotified, recordNotificationLog, toggleTaskComplete, deleteTask } = store;
 
   const [telegramStatus, setTelegramStatus] = useState<TelegramServerStatus>(EMPTY_TELEGRAM_STATUS);
+  const [telegramStatusError, setTelegramStatusError] = useState<string | null>(null);
   const [sendingTelegramTaskId, setSendingTelegramTaskId] = useState<string | null>(null);
   const [bannerFeedback, setBannerFeedback] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
   const reconciledDispatchesRef = useRef<Set<string>>(new Set());
@@ -104,15 +106,9 @@ export default function App() {
       }
 
       if (toAck.length > 0) {
-        fetch('/api/telegram/dispatches/ack', {
+        void telegramApiFetch<{ ok?: boolean; error?: string }>('/api/telegram/dispatches/ack', {
           method: 'POST',
-          headers: {
-            'Content-Type': 'application/json',
-            'X-Requested-With': 'NocturneGrimoire',
-          },
-          body: JSON.stringify({ items: toAck }),
-        }).catch(() => {
-          // Ignore transient ack failures
+          body: { items: toAck },
         });
       }
     },
@@ -120,16 +116,20 @@ export default function App() {
   );
 
   const refreshTelegramStatus = useCallback(async () => {
-    try {
-      const res = await fetch('/api/telegram/status');
-      if (!res.ok) return;
-      const data = (await res.json()) as TelegramServerStatus;
-      setTelegramStatus(data);
-      if (data.recentDispatches && data.recentDispatches.length > 0) {
-        void reconcileServerDispatches(data.recentDispatches);
-      }
-    } catch {
+    const result = await telegramApiFetch<TelegramServerStatus & { error?: string }>(
+      '/api/telegram/status'
+    );
+    if (!result.ok || !result.data) {
       setTelegramStatus(EMPTY_TELEGRAM_STATUS);
+      setTelegramStatusError(
+        result.error || 'No se pudo consultar el estado del bot en el servidor.'
+      );
+      return;
+    }
+    setTelegramStatusError(null);
+    setTelegramStatus(result.data);
+    if (result.data.recentDispatches && result.data.recentDispatches.length > 0) {
+      void reconcileServerDispatches(result.data.recentDispatches);
     }
   }, [reconcileServerDispatches]);
 
@@ -182,20 +182,22 @@ export default function App() {
       meta: { taskId: string; taskTitle: string }
     ): Promise<void> => {
       const effectiveChatId = chatId.trim();
-      const res = await fetch('/api/telegram/send', {
+      const result = await telegramApiFetch<{
+        ok?: boolean;
+        messageId?: number;
+        error?: string;
+      }>('/api/telegram/send', {
         method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          'X-Requested-With': 'NocturneGrimoire',
-        },
-        body: JSON.stringify({
+        body: {
           chatId: effectiveChatId,
           text,
-        }),
+        },
       });
-      const data = (await res.json()) as { ok?: boolean; messageId?: number; error?: string };
-      if (!res.ok || !data.ok) {
-        const errMsg = data.error || 'No se pudo entregar el mensaje por Telegram.';
+      if (!result.ok || !result.data?.ok) {
+        const errMsg =
+          result.error ||
+          result.data?.error ||
+          'No se pudo entregar el mensaje por Telegram.';
         await recordNotificationLog({
           taskId: meta.taskId,
           taskTitle: meta.taskTitle,
@@ -211,7 +213,9 @@ export default function App() {
         taskTitle: meta.taskTitle,
         chatId: effectiveChatId || '00000',
         deliveryStatus: 'enviada',
-        detail: data.messageId ? `Entregado (ID #${data.messageId})` : 'Entregado por Telegram',
+        detail: result.data.messageId
+          ? `Entregado (ID #${result.data.messageId})`
+          : 'Entregado por Telegram',
       });
     },
     [recordNotificationLog]
@@ -297,44 +301,31 @@ export default function App() {
     if (lastSchedulePayloadRef.current === payloadJson) return;
     lastSchedulePayloadRef.current = payloadJson;
 
-    fetch('/api/telegram/schedule', {
+    void telegramApiFetch<{
+      ok?: boolean;
+      scheduledCount?: number;
+      recentDispatches?: TelegramDispatchEvent[];
+      error?: string;
+    }>('/api/telegram/schedule', {
       method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        'X-Requested-With': 'NocturneGrimoire',
-      },
-      body: payloadJson,
-    })
-      .then((res) => {
-        if (!res.ok) {
-          lastSchedulePayloadRef.current = '';
-          return null;
-        }
-        return res.json();
-      })
-      .then(
-        (
-          data: {
-            scheduledCount?: number;
-            recentDispatches?: TelegramDispatchEvent[];
-          } | null
-        ) => {
-          if (!data) return;
-          if (typeof data.scheduledCount === 'number') {
-            setTelegramStatus((prev) =>
-              prev.scheduledCount === data.scheduledCount
-                ? prev
-                : { ...prev, scheduledCount: data.scheduledCount }
-            );
-          }
-          if (data.recentDispatches && data.recentDispatches.length > 0) {
-            void reconcileServerDispatches(data.recentDispatches);
-          }
-        }
-      )
-      .catch(() => {
+      body: { reminders },
+    }).then((result) => {
+      if (!result.ok || !result.data) {
         lastSchedulePayloadRef.current = '';
-      });
+        return;
+      }
+      const data = result.data;
+      if (typeof data.scheduledCount === 'number') {
+        setTelegramStatus((prev) =>
+          prev.scheduledCount === data.scheduledCount
+            ? prev
+            : { ...prev, scheduledCount: data.scheduledCount }
+        );
+      }
+      if (data.recentDispatches && data.recentDispatches.length > 0) {
+        void reconcileServerDispatches(data.recentDispatches);
+      }
+    });
   }, [
     telegramStatus.configured,
     telegramStatus.hasDefaultChatId,
@@ -967,6 +958,7 @@ export default function App() {
           <TelegramView
             profile={store.profile}
             serverStatus={telegramStatus}
+            statusError={telegramStatusError}
             logs={store.logs}
             pendingCount={hudStats.pendingCount}
             onRefreshStatus={refreshTelegramStatus}
