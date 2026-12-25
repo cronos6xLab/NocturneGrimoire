@@ -98,6 +98,7 @@ export interface TelegramServerStatus {
   defaultChatIdMasked: string | null;
   scheduledCount?: number;
   recentDispatches?: TelegramDispatchEvent[];
+  configHint?: string | null;
 }
 
 export interface HudStats {

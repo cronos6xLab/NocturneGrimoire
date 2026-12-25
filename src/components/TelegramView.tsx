@@ -395,6 +395,15 @@ export function TelegramView({
             </div>
           )}
 
+          {!statusError && !serverStatus.configured && serverStatus.configHint && (
+            <div
+              role="status"
+              className="p-3.5 bg-[#2A1F0E] border border-[#C8A253]/70 text-[#F2E0B6] text-xs font-mono leading-relaxed"
+            >
+              {serverStatus.configHint}
+            </div>
+          )}
+
           {/* Step-by-step instructions */}
           <ol className="space-y-2 text-sm text-[#C7BDA9] list-decimal list-inside">
             <li>

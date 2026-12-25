@@ -61,15 +61,37 @@ function getRecentDispatches(): DispatchedReminder[] {
   return Array.from(dispatchedReminders.values());
 }
 
-function getActiveBotToken(): { token: string | null; source: 'env' | 'session' | 'none' } {
-  const envToken = process.env.TELEGRAM_BOT_TOKEN?.trim() || '';
+function stripEnvValue(raw?: string): string {
+  if (!raw) return '';
+  let val = raw.trim();
+  if (
+    (val.startsWith('"') && val.endsWith('"')) ||
+    (val.startsWith("'") && val.endsWith("'"))
+  ) {
+    val = val.slice(1, -1).trim();
+  }
+  return val;
+}
+
+function normalizeBotToken(raw?: string): string {
+  const cleaned = stripEnvValue(raw);
+  return cleaned.replace(/^bot(?=\d{5,16}:)/i, '');
+}
+
+function getActiveBotToken(): {
+  token: string | null;
+  source: 'env' | 'session' | 'none';
+  envInvalidFormat: boolean;
+} {
+  const rawEnv = stripEnvValue(process.env.TELEGRAM_BOT_TOKEN);
+  const envToken = normalizeBotToken(rawEnv);
   if (envToken && TELEGRAM_TOKEN_REGEX.test(envToken)) {
-    return { token: envToken, source: 'env' };
+    return { token: envToken, source: 'env', envInvalidFormat: false };
   }
   if (sessionBotToken && TELEGRAM_TOKEN_REGEX.test(sessionBotToken)) {
-    return { token: sessionBotToken, source: 'session' };
+    return { token: sessionBotToken, source: 'session', envInvalidFormat: Boolean(rawEnv) };
   }
-  return { token: null, source: 'none' };
+  return { token: null, source: 'none', envInvalidFormat: Boolean(rawEnv) };
 }
 
 function maskChatId(chatId: string): string {
@@ -319,8 +341,8 @@ export function createTelegramApp(): Express {
 
   app.get('/api/telegram/status', async (_req: Request, res: Response) => {
     await processDueScheduledReminders();
-    const { token, source } = getActiveBotToken();
-    const defaultChat = process.env.TELEGRAM_CHAT_ID?.trim() || '';
+    const { token, source, envInvalidFormat } = getActiveBotToken();
+    const defaultChat = stripEnvValue(process.env.TELEGRAM_CHAT_ID);
     const hasDefaultChatId = TELEGRAM_CHAT_ID_REGEX.test(defaultChat);
     const activeScheduled = Array.from(scheduledReminders.values()).filter((r) => !r.sent).length;
     const recentDispatches = getRecentDispatches();
@@ -335,6 +357,9 @@ export function createTelegramApp(): Express {
         defaultChatIdMasked: hasDefaultChatId ? maskChatId(defaultChat) : null,
         scheduledCount: activeScheduled,
         recentDispatches,
+        configHint: envInvalidFormat
+          ? 'La variable TELEGRAM_BOT_TOKEN existe en el servidor, pero su formato no coincide con un token de @BotFather (revisa que no tenga espacios o texto extra).'
+          : 'El servidor está activo, pero no tiene TELEGRAM_BOT_TOKEN configurado en sus variables de entorno. Agrégalo en Vercel (Settings → Environment Variables) y vuelve a desplegar, o vincula el token temporalmente abajo.',
       });
       return;
     }
@@ -349,6 +374,9 @@ export function createTelegramApp(): Express {
       defaultChatIdMasked: hasDefaultChatId ? maskChatId(defaultChat) : null,
       scheduledCount: activeScheduled,
       recentDispatches,
+      configHint: identity
+        ? null
+        : 'Se detectó un token en el servidor, pero Telegram lo rechazó o no respondió. Verifica que el token en @BotFather siga vigente.',
     });
   });
 
@@ -366,7 +394,8 @@ export function createTelegramApp(): Express {
         return;
       }
 
-      const rawToken = typeof req.body?.botToken === 'string' ? req.body.botToken.trim() : '';
+      const rawToken =
+        typeof req.body?.botToken === 'string' ? normalizeBotToken(req.body.botToken) : '';
       if (!TELEGRAM_TOKEN_REGEX.test(rawToken)) {
         res.status(400).json({
           ok: false,
@@ -424,7 +453,7 @@ export function createTelegramApp(): Express {
     scheduleLimiter,
     async (req: Request, res: Response) => {
       const items = Array.isArray(req.body?.reminders) ? req.body.reminders : [];
-      const fallbackChatId = process.env.TELEGRAM_CHAT_ID?.trim() || '';
+      const fallbackChatId = stripEnvValue(process.env.TELEGRAM_CHAT_ID);
       const now = Date.now();
       const minTriggerMs = now - 30 * 24 * 3600_000;
       const maxTriggerMs = now + 730 * 24 * 3600_000;
@@ -628,7 +657,7 @@ export function createTelegramApp(): Express {
       }
 
       const requestedChatId = typeof req.body?.chatId === 'string' ? req.body.chatId.trim() : '';
-      const fallbackChatId = process.env.TELEGRAM_CHAT_ID?.trim() || '';
+      const fallbackChatId = stripEnvValue(process.env.TELEGRAM_CHAT_ID);
       const targetChatId = requestedChatId || fallbackChatId;
 
       if (!TELEGRAM_CHAT_ID_REGEX.test(targetChatId)) {
